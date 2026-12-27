@@ -11,7 +11,8 @@ lint:
 test-e2e:
 	bash $(ROLE)/tests/e2e/ssh/test.sh
 
-test-install: test-install-debian test-install-ubuntu test-install-arch test-install-role
+test-install:
+	$(MAKE) --keep-going --jobs=1 test-install-debian test-install-ubuntu test-install-arch test-install-role
 
 test-install-%:
 	bash $(ROLE)/tests/e2e/install/test.sh $*
