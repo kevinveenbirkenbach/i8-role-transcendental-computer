@@ -1,0 +1,55 @@
+about = "Draws a page picture by picture and makes a film without sound of it"
+card = true
+results = ["film.mp4"]
+
+[limits]
+memory_gigabytes = 6
+processors = 4
+processes = 400
+scratch_gigabytes = 2
+output_gigabytes = 10
+output_files = 1
+minutes = 1440
+run_minutes = 30
+
+[pieces]
+field = "pictures"
+size = 500
+results = ["piece.h264"]
+
+[fields.page]
+about = "The page. Its window.frame(n) gives picture n as a PNG data URL, window.ready is a promise that ends when all is loaded"
+type = "file"
+endings = [".html"]
+
+[fields.first_picture]
+about = "The number of the first picture"
+type = "whole"
+least = 0
+most = 1000000
+
+[fields.pictures]
+about = "How many pictures the film has"
+type = "whole"
+least = 1
+most = 100000
+
+[fields.pictures_per_second]
+about = "How fast the pictures follow each other"
+type = "whole"
+least = 1
+most = 60
+
+[fields.width]
+about = "The width of the film in points, an even number"
+type = "whole"
+least = 16
+most = 3840
+step = 2
+
+[fields.height]
+about = "The height of the film in points, an even number"
+type = "whole"
+least = 16
+most = 2160
+step = 2

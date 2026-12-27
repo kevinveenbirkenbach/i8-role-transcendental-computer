@@ -1,0 +1,9 @@
+---
+application_id: "svc-virt-transcendental-computer"
+
+TRANSCENDENTAL_COMPUTER_MODE: "{{ lookup('config', application_id, 'services.transcendental-computer.mode') }}"
+TRANSCENDENTAL_COMPUTER_MODES: [polite, always]
+TRANSCENDENTAL_COMPUTER_SENDERS: "{{ lookup('config', application_id, 'services.transcendental-computer.senders') }}"
+TRANSCENDENTAL_COMPUTER_SOURCE: "/usr/local/src/transcendental-computer"
+TRANSCENDENTAL_COMPUTER_HOME: "/etc/transcendental-computer"
+TRANSCENDENTAL_COMPUTER_SETTINGS: "{{ lookup('file', role_path ~ '/files/settings.toml') | regex_replace('(?m)^mode = .*$', 'mode = \"' ~ TRANSCENDENTAL_COMPUTER_MODE ~ '\"') }}"

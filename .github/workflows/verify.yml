@@ -1,0 +1,19 @@
+---
+name: "✅ Verify"
+
+on:
+  push:
+  pull_request:
+  repository_dispatch:
+    types: [infinito-core-release]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  verify:
+    uses: infinito-nexus/core/.github/workflows/call-role-verify.yml@e36fd72a1d83a77a565077525e82ce454fdeb849 # v17.0.0
+    with:
+      role: svc-virt-transcendental-computer

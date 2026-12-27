@@ -1,0 +1,57 @@
+---
+- name: "📁 Create the folder of the settings"
+  ansible.builtin.file:
+    path: "{{ TRANSCENDENTAL_COMPUTER_HOME }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: "⚙️ Write the settings"
+  ansible.builtin.copy:
+    content: "{{ TRANSCENDENTAL_COMPUTER_SETTINGS }}\n"
+    dest: "{{ TRANSCENDENTAL_COMPUTER_HOME }}/settings.toml"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+
+- name: "📦 Bring the program and its installer"
+  ansible.builtin.copy:
+    src: "{{ role_path }}/files/"
+    dest: "{{ TRANSCENDENTAL_COMPUTER_SOURCE }}/"
+    owner: root
+    group: root
+    mode: preserve
+    directory_mode: "0755"
+  become: true
+
+- name: "🛠️ Run the installer"
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -B
+      - "{{ TRANSCENDENTAL_COMPUTER_SOURCE }}/python"
+      - "{{ TRANSCENDENTAL_COMPUTER_HOME }}"
+      - install
+      - "{{ TRANSCENDENTAL_COMPUTER_SOURCE }}"
+  become: true
+  register: transcendental_computer_install
+  changed_when: "'nothing changed' not in transcendental_computer_install.stdout"
+
+- name: "🔑 Add the senders"
+  ansible.builtin.command:
+    argv:
+      - transcendental-computer
+      - add
+      - "{{ transcendental_computer_sender.name }}"
+      - "{{ transcendental_computer_sender.key }}"
+  become: true
+  loop: "{{ TRANSCENDENTAL_COMPUTER_SENDERS }}"
+  loop_control:
+    loop_var: transcendental_computer_sender
+    label: "{{ transcendental_computer_sender.name }}"
+  register: transcendental_computer_added
+  changed_when: "'nothing changed' not in transcendental_computer_added.stdout"

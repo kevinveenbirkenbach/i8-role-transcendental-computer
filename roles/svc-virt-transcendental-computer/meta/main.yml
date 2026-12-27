@@ -1,0 +1,23 @@
+---
+galaxy_info:
+  author: "Kevin Veen-Birkenbach"
+  description: "Big computer that takes heavy work from small ones and does it in a locked box, such as films and videos"
+  license: "Infinito.Nexus Community License (Non-Commercial)"
+  galaxy_tags:
+    - film
+    - video
+    - rendering
+    - gpu
+    - sandbox
+  min_ansible_version: "2.9"
+  platforms:
+    - name: ArchLinux
+      versions:
+        - all
+    - name: Debian
+      versions:
+        - all
+    - name: Ubuntu
+      versions:
+        - all
+dependencies: []

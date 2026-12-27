@@ -1,0 +1,5 @@
+---
+# nocheck: info-media the role runs in the background and has no page to film
+logo:
+  class: fa-solid fa-wand-magic-sparkles
+homepage: "https://github.com/kevinveenbirkenbach/i8-role-transcendental-computer"

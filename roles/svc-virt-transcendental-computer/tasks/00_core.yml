@@ -1,0 +1,17 @@
+---
+- include_tasks: utils/once/flag.yml
+
+- name: "🛑 Refuse a mode the program does not know"
+  ansible.builtin.assert:
+    that:
+      - TRANSCENDENTAL_COMPUTER_MODE in TRANSCENDENTAL_COMPUTER_MODES
+    fail_msg: >-
+      services.transcendental-computer.mode is '{{ TRANSCENDENTAL_COMPUTER_MODE }}'.
+      Set it to one of {{ TRANSCENDENTAL_COMPUTER_MODES | join(', ') }}.
+    quiet: true
+
+- name: "🐳 Ensure the container daemon itself is installed"
+  ansible.builtin.include_role:
+    name: sys-svc-container
+
+- include_tasks: 01_install.yml

@@ -1,0 +1,29 @@
+[Unit]
+Description=Transcendental Computer, works for small computers
+After=docker.service
+Wants=docker.service
+
+[Service]
+ExecStart=/usr/local/bin/transcendental-computer serve
+ExecStopPost=/usr/local/bin/transcendental-computer clear
+Restart=always
+RestartSec=10
+TimeoutStopSec=90
+KillMode=mixed
+Nice=15
+UMask=0022
+MemoryMax=1G
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

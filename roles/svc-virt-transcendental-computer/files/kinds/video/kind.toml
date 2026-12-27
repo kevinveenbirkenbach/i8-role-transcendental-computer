@@ -1,0 +1,48 @@
+about = "Converts a video, makes it larger or smaller and cuts a part out of it"
+card = true
+results = ["video.mp4", "video.mkv", "video.mov"]
+
+[limits]
+memory_gigabytes = 6
+processors = 4
+processes = 200
+scratch_gigabytes = 1
+output_gigabytes = 10
+output_files = 1
+minutes = 240
+run_minutes = 240
+
+[fields.video]
+about = "The video to work on"
+type = "file"
+endings = [".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".mpg", ".ts"]
+
+[fields.format]
+about = "The kind of file that comes back, always with H.264 pictures and AAC sound"
+type = "choice"
+choices = ["mp4", "mkv", "mov"]
+
+[fields.height]
+about = "The height in points, the width follows"
+type = "choice"
+choices = [240, 360, 480, 720, 1080, 1440, 2160]
+
+[fields.quality]
+about = "Better quality makes a larger file"
+type = "choice"
+choices = ["small", "normal", "high"]
+
+[fields.start]
+about = "Where the cut begins, in seconds"
+type = "decimal"
+least = 0
+most = 86400
+without = "The video is kept from its beginning"
+
+[fields.end]
+about = "Where the cut ends, in seconds of the video that came"
+type = "decimal"
+least = 0.04
+most = 86400
+above = "start"
+without = "The video is kept to its end"

@@ -1,0 +1,31 @@
+folder = "/var/lib/transcendental-computer"
+mode = "polite"
+look_seconds = 5
+grace_seconds = 30
+fault_minutes = 5
+incomplete_minutes = 180
+keep_days = 14
+log_kilobytes = 1000
+stop_degrees = 97
+go_on_degrees = 85
+
+[order]
+files = 5000
+gigabytes = 4
+
+[sender]
+orders = 200
+files = 50000
+gigabytes = 20
+connections = 4
+
+[polite]
+memory_percent = 30
+disk_gigabytes = 20
+degrees = 94
+card_percent = 30
+card_megabytes = 2000
+
+[always]
+memory_percent = 10
+disk_gigabytes = 20

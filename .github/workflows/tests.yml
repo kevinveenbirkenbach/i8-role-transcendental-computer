@@ -1,0 +1,35 @@
+---
+name: "🧪 Tests"
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: "🧪 ${{ matrix.suite }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [lint, test-unit, test-integration, test-e2e, test-install]
+    steps:
+      - name: "📥 Checkout"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: "🧹 Install the linter"
+        if: matrix.suite == 'lint'
+        run: pipx install ruff==0.14.10
+
+      - name: "🧪 Run"
+        run: make "$SUITE"
+        env:
+          SUITE: ${{ matrix.suite }}
+          CERTIFICATES: "no"

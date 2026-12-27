@@ -1,0 +1,9 @@
+{
+  "kind": "film",
+  "page": "index.html",
+  "first_picture": 1,
+  "pictures": 48,
+  "pictures_per_second": 24,
+  "width": 640,
+  "height": 360
+}

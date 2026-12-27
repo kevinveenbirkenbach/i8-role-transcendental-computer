@@ -1,0 +1,9 @@
+{
+  "kind": "video",
+  "video": "clip.mkv",
+  "format": "mp4",
+  "height": 240,
+  "quality": "normal",
+  "start": 0.5,
+  "end": 1.5
+}
