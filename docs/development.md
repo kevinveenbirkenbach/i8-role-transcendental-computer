@@ -8,7 +8,7 @@ You need Python 3.11 or newer, Docker, rsync, ruff and shellcheck.
 | `make test-unit` | line, checks, limits, status, cancelling, deletion, links, heat | seconds |
 | `make test-integration` | real boxes: good, failing, hanging, cancelled, and one that wants to say it is done | a minute |
 | `make test-e2e` | two senders with two keys, both cut off in the middle | half a minute |
-| `make test-install CERTIFICATES=no` | fresh Debian, Ubuntu and Arch, and the tasks of the role | some minutes |
+| `make test-install CERTIFICATES=no` | fresh Debian, Ubuntu and Arch, and the tasks of the role, one after the other; `make test-install-debian CERTIFICATES=no` tries only one of `debian`, `ubuntu`, `arch` and `role` | some minutes each |
 
 The tests with containers build the images of both kinds of work first. That takes some minutes once. In a network that looks into TLS, give the installation test its certificates in place of `no`: `CERTIFICATES=/path/to/ca.crt`.
 

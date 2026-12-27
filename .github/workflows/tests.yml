@@ -17,7 +17,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [lint, test-unit, test-integration, test-e2e, test-install]
+        suite:
+          - lint
+          - test-unit
+          - test-integration
+          - test-e2e
+          - test-install-debian
+          - test-install-ubuntu
+          - test-install-arch
+          - test-install-role
     steps:
       - name: "📥 Checkout"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
