@@ -32,6 +32,8 @@ for ((tries = 0; tries < 60; tries++)); do
 	sleep 1
 done
 docker info >/tmp/said 2>&1 || fail 'Docker of this system starts'
+cat /sys/fs/cgroup{,/system.slice}/cgroup.subtree_control /proc/self/cgroup >/tmp/said
+grep -qw pids /sys/fs/cgroup/system.slice/cgroup.subtree_control || fail 'this system can limit a box'
 git config --global --add safe.directory '*'
 
 if [[ "$2" == role ]]; then
@@ -54,9 +56,11 @@ grep -q "Docker is missing.*$1" /tmp/said || fail 'the way to install Docker is 
 mv /root/docker /usr/bin/docker
 ok 'a missing Docker is named with the way to install it'
 
-mkdir -p /etc/transcendental-computer
-sed 's/^disk_gigabytes = .*/disk_gigabytes = 1/' roles/svc-virt-transcendental-computer/files/settings.toml >/etc/transcendental-computer/settings.toml
 timeout 420 ./install.sh >/tmp/said 2>&1 || fail 'the first command, install'
+cmp roles/svc-virt-transcendental-computer/files/settings.toml /etc/transcendental-computer/settings.toml >/tmp/said 2>&1 || fail 'the installer brings its settings'
+sed --in-place 's/^disk_gigabytes = .*/disk_gigabytes = 1/' /etc/transcendental-computer/settings.toml
+timeout 120 ./install.sh >/tmp/said 2>&1 || fail 'the installer takes changed settings'
+cmp /etc/transcendental-computer/settings.toml /usr/local/lib/transcendental-computer/settings.toml >/tmp/said 2>&1 || fail 'the service begins with the changed settings'
 order film || fail 'the second command, the first order'
 ok 'a clone and two commands lead to the first finished order'
 

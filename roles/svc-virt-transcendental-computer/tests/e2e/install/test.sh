@@ -22,4 +22,8 @@ trap 'set +e; docker rm --force --volumes "$name" >/dev/null' EXIT
 docker build --quiet --tag "tc-install-${image[$system]}" --file "$here/${image[$system]}.Dockerfile" "$here" >/dev/null
 docker run --detach --name "$name" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
 	--volume /var/lib/docker --volume /var/lib/containerd --volume "$root:/source:ro" "${more[@]}" "tc-install-${image[$system]}" >/dev/null
+for ((tries = 0; tries < 60; tries++)); do
+	if docker top "$name" 2>/dev/null | grep -q dockerd; then break; fi
+	sleep 1
+done
 docker exec "$name" bash /source/roles/svc-virt-transcendental-computer/tests/e2e/install/system.sh "${way[$system]}" "$kind" "$inside"
