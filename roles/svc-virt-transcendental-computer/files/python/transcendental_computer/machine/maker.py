@@ -1,3 +1,4 @@
+import contextlib
 import shutil
 import time
 
@@ -7,6 +8,7 @@ from transcendental_computer.machine.box import (
     Interrupted,
     Log,
     OrderFailed,
+    OutOfTime,
     Parcel,
     Task,
 )
@@ -23,6 +25,9 @@ from transcendental_computer.orders.result import hashed
 from transcendental_computer.orders.safe import Folder, settle
 from transcendental_computer.senders import ORDERS
 
+MOST_FALLS = 3
+CARD_FAULT = "the big computer had a fault while it worked with the graphics card"
+
 
 class Busy(Exception):
     pass
@@ -30,6 +35,19 @@ class Busy(Exception):
 
 class MakeRoom(Exception):
     pass
+
+
+def fell(times):
+    """
+    Args:
+        times: how often in a row the computer went down during the same order.
+
+    Returns:
+        The end of this order, with the sentence for the sender.
+    """
+    return OrderFailed(
+        f"the big computer went down {times} times in a row while it worked on this order"
+    )
 
 
 class Maker:
@@ -80,6 +98,8 @@ class Maker:
         for old in (home / "pieces", copy):
             shutil.rmtree(old, ignore_errors=True)
         note.mark, note.made = mark, 0
+        note.card, note.card_fault = True, ""
+        note.falls = note.card_falls = 0
         note.size = sum(size for size, _ in found.values())
         self.book.keep(note)
         settle(draft)
@@ -97,6 +117,8 @@ class Maker:
             What was done and the files of the result.
         """
         home = self.book.home(note)
+        if note.card and note.card_falls >= MOST_FALLS:
+            self.leave_card(note, fell(note.card_falls))
         card = kind.card and note.card and self.computer.has_card()
         try:
             self.work(note, kind, paper, card)
@@ -105,26 +127,34 @@ class Maker:
         except (OrderFailed, ComputerFault) as error:
             if not card:
                 raise
-            say(
-                f"{note.sender}/{note.order} did not work with the graphics card: {error}"
-            )
-            note.card, note.made = False, 0
+            self.leave_card(note, error)
             card = False
-            shutil.rmtree(home / "pieces", ignore_errors=True)
             try:
                 self.work(note, kind, paper, card)
             except Interrupted:
                 raise
             except ComputerFault:
-                note.card = True
+                note.card, note.card_fault = True, ""
                 raise
         report = {
             "kind": kind.name,
             "values": paper,
             "graphics_card": card,
+            "graphics_card_fault": note.card_fault,
             "sums_of_the_order": hashed(home / "order" / SUMS),
         }
         return report, sorted((home / "result").iterdir())
+
+    def leave_card(self, note, error):
+        """
+        Args:
+            note: of the order; from now on the processor does its work, from the first piece.
+            error: what went wrong with the card. Only what the order itself caused is told to the sender.
+        """
+        say(f"{note.sender}/{note.order} did not work with the graphics card: {error}")
+        note.card, note.made = False, 0
+        note.card_fault = str(error) if isinstance(error, OrderFailed) else CARD_FAULT
+        shutil.rmtree(self.book.home(note) / "pieces", ignore_errors=True)
 
     def work(self, note, kind, paper, card):
         """
@@ -161,6 +191,26 @@ class Maker:
         if reason := self.computer.wait():
             raise Busy(reason)
 
+    @contextlib.contextmanager
+    def counted(self, note, box):
+        """
+        Args:
+            note: of the order; it gets the seconds of this run, also when that is interrupted.
+            box: does the work.
+        """
+        start, was_interrupted = time.monotonic(), False
+        try:
+            yield
+        except (Interrupted, SystemExit):
+            was_interrupted = True
+            raise
+        finally:
+            seconds = time.monotonic() - start - box.stood
+            note.used_seconds += seconds
+            note.lost_seconds += seconds if was_interrupted else 0
+            note.count_fall(box.card, -1)
+            self.book.keep(note)
+
     def run(self, note, box, words, target):
         """
         Args:
@@ -173,8 +223,10 @@ class Maker:
         left = limits["minutes"] * 60 - note.used_seconds
         if left <= 0:
             raise OrderFailed(
-                f"the whole work takes longer than {limits['minutes']} minutes"
+                f"the whole work takes longer than {limits['minutes']} minutes{note.lost}"
             )
+        if not box.card and note.falls >= MOST_FALLS:
+            raise fell(note.falls)
         draft = home / "draft"
         for old in (draft, target):
             shutil.rmtree(old, ignore_errors=True)
@@ -189,14 +241,18 @@ class Maker:
         mounts = {home / "order": "/order"}
         if box.kind.pieces and not piece:
             mounts[home / "pieces"] = "/pieces"
-        start = time.monotonic()
-        try:
-            seconds = min(left, limits["run_minutes"] * 60)
-            box.run(Task(mounts, words, seconds), parcel, self.station.pulse)
-        finally:
-            note.used_seconds += time.monotonic() - start - box.stood
-            self.book.keep(note)
+        note.count_fall(box.card, 1)
+        self.book.keep(note)
+        seconds = min(left, limits["run_minutes"] * 60)
+        with self.counted(note, box):
+            try:
+                box.run(Task(mounts, words, seconds), parcel, self.station.pulse)
+            except OutOfTime as error:
+                raise OutOfTime(
+                    f"{error}{note.lost if seconds == left else ''}"
+                ) from error
         settle(draft)
         draft.rename(target)
         note.made = parcel.size
+        note.falls = note.card_falls = 0
         self.book.keep(note)

@@ -131,6 +131,11 @@ class StationCase(TestCase):
             (self.answer(sender, name) / "status.json").read_text(encoding="utf-8")
         )
 
+    def report(self, sender, name):
+        return json.loads(
+            (self.answer(sender, name) / "report.json").read_text(encoding="utf-8")
+        )
+
     def names(self, sender, name):
         return {each.name for each in self.answer(sender, name).iterdir()}
 

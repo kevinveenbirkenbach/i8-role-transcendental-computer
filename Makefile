@@ -6,7 +6,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 lint:
 	ruff check .
 	ruff format --check .
-	git ls-files -z '*.sh' $(ROLE)/files/transcendental-computer | xargs -0 shellcheck
+	git ls-files -z '*.sh' | xargs -0 shellcheck
 
 test-e2e:
 	bash $(ROLE)/tests/e2e/ssh/test.sh

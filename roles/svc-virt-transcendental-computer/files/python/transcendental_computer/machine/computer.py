@@ -10,13 +10,14 @@ from pathlib import Path
 from transcendental_computer.machine.box import docker
 
 READINGS, PAUSE = 5, 1
-SENSORS = ("x86_pkg_temp", "cpu-thermal", "cpu_thermal", "k10temp")
+SENSORS = ("x86_pkg_temp", "cpu-thermal", "cpu_thermal")
+AMD, CORRECTED = "k10temp", "Tdie"
 CARD = (
     "nvidia-smi",
     "--query-gpu=utilization.gpu,memory.free",
     "--format=csv,noheader,nounits",
 )
-MEMINFO, HEAT = Path("/proc/meminfo"), Path("/sys/class/thermal")
+MEMINFO, HEAT = Path("/proc/meminfo"), Path("/sys/class")
 
 
 def memory(text):
@@ -34,37 +35,52 @@ def memory(text):
     return 100 * size["MemAvailable"] // size["MemTotal"]
 
 
-def degrees(zones):
+def word(path):
+    return path.read_text(encoding="utf-8").strip()
+
+
+def amd(chip):
     """
     Args:
-        zones: the folder with the heat sensors of the kernel.
+        chip: the folder of the sensor in a processor of AMD.
+
+    Returns:
+        The file with its heat. Some models add degrees to the first value to steer the fan, and only they name a corrected one.
+    """
+    corrected = (
+        each.with_name(each.name.replace("label", "input"))
+        for each in chip.glob("temp*_label")
+        if word(each) == CORRECTED
+    )
+    return next(corrected, chip / "temp1_input")
+
+
+def degrees(sensors):
+    """
+    Args:
+        sensors: the folder in which the kernel sorts its devices, heat sensors among them.
 
     Returns:
         How hot the processor is at this moment, or nothing without a sensor.
     """
-    kinds = zones.glob("thermal_zone*/type")
-    sensors = [
-        each.parent
-        for each in kinds
-        if each.read_text(encoding="utf-8").strip() in SENSORS
-    ]
-    return max(
-        (int((each / "temp").read_text(encoding="utf-8")) // 1000 for each in sensors),
-        default=None,
-    )
+    zones = sensors.glob("thermal/thermal_zone*/type")
+    chips = sensors.glob("hwmon/hwmon*/name")
+    found = [each.with_name("temp") for each in zones if word(each) in SENSORS]
+    found += [amd(each.parent) for each in chips if word(each) == AMD]
+    return max((int(word(each)) // 1000 for each in found), default=None)
 
 
-def heat(zones):
+def heat(sensors):
     """
     Args:
-        zones: the folder with the heat sensors of the kernel.
+        sensors: the folder in which the kernel sorts its devices, heat sensors among them.
 
     Returns:
         How hot the processor is: the middle one of some readings, because it jumps. Nothing without a sensor.
     """
     readings = []
     for _ in range(READINGS):
-        now = degrees(zones)
+        now = degrees(sensors)
         if now is None:
             return None
         readings.append(now)
@@ -73,14 +89,14 @@ def heat(zones):
 
 
 class Guard:
-    def __init__(self, zones, stop, go_on):
+    def __init__(self, sensors, stop, go_on):
         """
         Args:
-            zones: the folder with the heat sensors of the kernel.
+            sensors: the folder in which the kernel sorts its devices, heat sensors among them.
             stop: degrees at which all work stands still.
             go_on: degrees at which it goes on.
         """
-        self.zones, self.stop, self.go_on = zones, stop, go_on
+        self.sensors, self.stop, self.go_on = sensors, stop, go_on
         self.readings, self.next, self.hot = (
             collections.deque(maxlen=READINGS),
             0,
@@ -92,7 +108,7 @@ class Guard:
         if time.monotonic() < self.next:
             return self.hot
         self.next = time.monotonic() + PAUSE
-        now = degrees(self.zones)
+        now = degrees(self.sensors)
         if now is not None:
             self.readings.append(now)
             middle = statistics.median(self.readings)

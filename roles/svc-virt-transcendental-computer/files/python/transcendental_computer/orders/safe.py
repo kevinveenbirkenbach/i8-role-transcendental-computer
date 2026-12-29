@@ -243,17 +243,25 @@ class Folder:
         return size, count
 
 
+def sync(path):
+    """
+    Args:
+        path: file or folder of this program; after this what it holds outlives a power cut.
+    """
+    number = os.open(path, READ)
+    try:
+        os.fsync(number)
+    finally:
+        os.close(number)
+
+
 def settle(folder):
     """
     Args:
         folder: of this program; after this all in it is on the disk and outlives a power cut.
     """
     for path in [*folder.rglob("*"), folder]:
-        number = os.open(path, READ)
-        try:
-            os.fsync(number)
-        finally:
-            os.close(number)
+        sync(path)
 
 
 def blocks(file):

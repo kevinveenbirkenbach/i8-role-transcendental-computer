@@ -1,15 +1,18 @@
+import dataclasses
 import errno
 import os
 import stat
 from contextlib import nullcontext
 from functools import partial
+from itertools import count
 from unittest import main, mock
 
 from transcendental_computer.machine import maker
-from transcendental_computer.machine.box import Interrupted
+from transcendental_computer.machine.box import ComputerFault, Interrupted, OutOfTime
 from transcendental_computer.orders import safe
+from transcendental_computer.senders import ORDERS
 
-from ._case import StationCase
+from ._case import MINUTE, StationCase
 
 
 class TestFaults(StationCase):
@@ -45,6 +48,57 @@ class TestFaults(StationCase):
         self.assertEqual([words[1:3] for words in self.boxes].count(("piece", 0)), 1)
         self.assertEqual(cards, [True] * 5)
 
+    def test_the_sender_hears_how_much_of_the_time_interruptions_took(self):
+        film = self.kinds["film"]
+        self.kinds["film"] = dataclasses.replace(
+            film, limits=film.limits | {"minutes": 60}
+        )
+        self.start()
+        true_time, late = maker.time.monotonic, [0]
+        self.patch(maker.time, "monotonic", lambda: true_time() + late[0])
+        runs = [(45, Interrupted("docker was restarted"))]
+        runs.append((16, OutOfTime("the work was not done in the time it has")))
+
+        def box(*_):
+            spent, fault = runs.pop(0)
+            late[0] += spent * MINUTE
+            raise fault
+
+        self.box = box
+        self.put(self.pi, "one")
+        self.turns(1)
+        self.station.look()
+        lost = "interruptions took 45 minutes of its time"
+        self.assertIn(lost, self.status(self.pi, "one")["sentence"])
+        self.rest()
+        self.work()
+        self.assertEqual((self.state("one"), runs), ("failed", []))
+        self.assertIn(lost, self.status(self.pi, "one")["sentence"])
+        report = self.report(self.pi, "one")
+        self.assertEqual(report["seconds_lost_to_interruptions"] // MINUTE, 45)
+
+    def test_a_waiting_order_names_the_time_a_stop_of_the_service_took(self):
+        self.put(self.pi, "one")
+        self.box = mock.Mock(side_effect=SystemExit)
+        for minutes, told in ((1, "took 1 minute of"), (3, "took 4 minutes of")):
+            with (
+                mock.patch.object(
+                    maker.time, "monotonic", side_effect=count(0, minutes * MINUTE)
+                ),
+                self.assertRaises(SystemExit),
+            ):
+                self.station.turn()
+            self.start()
+            self.station.look()
+            self.assertIn(told, self.status(self.pi, "one")["sentence"])
+
+    def test_without_an_interruption_the_time_has_no_other_reason(self):
+        late = "the work was not done in the time it has"
+        self.box = mock.Mock(side_effect=OutOfTime(late))
+        self.put(self.pi, "one")
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["sentence"], late)
+
     def test_a_fault_while_a_complete_order_is_copied_does_not_keep_an_old_gap(self):
         page = self.put(self.pi, "one") / "index.html"
         page.unlink()
@@ -64,6 +118,113 @@ class TestFaults(StationCase):
         self.rest()
         self.work()
         self.assertEqual(self.state("one"), "done")
+
+
+class PowerCut(BaseException):
+    pass
+
+
+class TestFalls(StationCase):
+    def setUp(self):
+        super().setUp()
+        self.pi = self.sender("pi")
+        self.put(self.pi, "one")
+        self.note = self.settings.work / "pi/one/note.json"
+        self.cards, self.disk, self.held, true_sync = [], b"", b"", os.fsync
+
+        def sync(number):
+            true_sync(number)
+            if self.note.exists() and os.path.samestat(
+                os.fstat(number), self.note.parent.stat()
+            ):
+                self.disk = self.note.read_bytes()
+
+        self.patch(safe.os, "fsync", sync)
+
+    def end(self, piece, fault):
+        """
+        Args:
+            piece: number of the first picture at which the run ends.
+            fault: how it ends.
+        """
+        good = self.box
+
+        def box(box, task, *more):
+            self.cards.append(box.card)
+            if task.words[1:2] == (piece,):
+                self.held = self.disk
+                raise fault
+            good(box, task, *more)
+
+        with mock.patch.object(self, "box", box):
+            self.station.turn()
+        self.later += self.settings.fault_seconds + 1
+
+    def fall(self, piece):
+        """
+        Args:
+            piece: number of the first picture at which the computer goes down; the disk keeps what was synced by then.
+        """
+        with self.assertRaises(PowerCut):
+            self.end(piece, PowerCut())
+        self.note.write_bytes(self.held)
+        self.start()
+        self.later += self.settings.fault_seconds + 1
+
+    def test_an_order_that_always_brings_the_computer_down_ends(self):
+        for _ in range(maker.MOST_FALLS):
+            self.fall(0)
+        self.work()
+        status = self.status(self.pi, "one")
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("went down 3 times in a row", status["sentence"])
+
+    def test_a_finished_piece_between_two_falls_makes_them_count_anew(self):
+        for piece in (0, 0, 500, 500, 1000, 1000):
+            self.fall(piece)
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["state"], "done")
+
+    def test_a_card_that_brings_the_computer_down_gives_the_work_to_the_processor(self):
+        self.card = True
+        for _ in range(maker.MOST_FALLS):
+            self.fall(0)
+        self.assertEqual(set(self.cards), {True})
+        self.end(500, ComputerFault("no answer"))
+        self.end(1000, Interrupted("docker was restarted"))
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["state"], "done")
+        self.assertEqual(set(self.cards[maker.MOST_FALLS :]), {False})
+        report = (self.answer(self.pi, "one") / "report.json").read_text("utf-8")
+        self.assertIn("went down 3 times in a row", report)
+
+    def test_a_card_that_is_gone_after_the_falls_leaves_all_tries_to_the_processor(
+        self,
+    ):
+        self.card = True
+        for _ in range(maker.MOST_FALLS):
+            self.fall(0)
+        self.card = False
+        for _ in range(maker.MOST_FALLS - 1):
+            self.fall(0)
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["state"], "done")
+
+    def test_a_run_that_ends_without_a_piece_leaves_the_falls_before_it(self):
+        for fault in (Interrupted("docker was restarted"), ComputerFault("no answer")):
+            self.fall(0)
+            self.end(0, fault)
+        self.fall(0)
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["state"], "failed")
+
+    def test_a_changed_order_does_not_answer_for_the_falls_of_the_old_one(self):
+        for _ in range(maker.MOST_FALLS):
+            self.fall(0)
+        sums = self.pi.folder / ORDERS / "one/SHA256SUMS"
+        sums.write_text(sums.read_text("utf-8").replace("  index", " *index"), "utf-8")
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["state"], "done")
 
 
 class TestPowerCut(StationCase):

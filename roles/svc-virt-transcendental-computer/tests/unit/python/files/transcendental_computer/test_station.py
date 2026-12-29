@@ -29,9 +29,7 @@ class TestOrder(StationCase):
             self.names(self.pi, "one"),
             {"DONE", "SHA256SUMS", "film.mp4", "log.txt", "report.json", "status.json"},
         )
-        report = json.loads(
-            (self.answer(self.pi, "one") / "report.json").read_text("utf-8")
-        )
+        report = self.report(self.pi, "one")
         self.assertEqual(
             (report["kind"], report["graphics_card"], report["values"]["pictures"]),
             ("film", False, 1200),
@@ -254,11 +252,65 @@ class TestOrder(StationCase):
         self.box = box
         self.work()
         self.assertEqual(cards, [True, False, False, False, False])
-        self.assertFalse(
-            json.loads(
-                (self.answer(self.pi, "one") / "report.json").read_text("utf-8")
-            )["graphics_card"]
+        report = self.report(self.pi, "one")
+        self.assertFalse(report["graphics_card"])
+        self.assertEqual(report["graphics_card_fault"], "no card for the page")
+
+    def test_a_card_that_did_all_the_work_has_no_fault(self):
+        self.put(self.pi, "one")
+        self.card = True
+        self.work()
+        report = self.report(self.pi, "one")
+        self.assertEqual(
+            (report["graphics_card"], report["graphics_card_fault"]), (True, "")
         )
+
+    def test_a_fault_of_the_computer_tells_the_sender_no_place_on_it(self):
+        self.put(self.pi, "one")
+        self.card, good = True, self.box
+
+        def box(box, *words):
+            if box.card:
+                raise ComputerFault(f"no such file: {self.settings.work}")
+            good(box, *words)
+
+        self.box = box
+        self.work()
+        report = (self.answer(self.pi, "one") / "report.json").read_text("utf-8")
+        self.assertIn(maker.CARD_FAULT, report)
+        self.assertNotIn(str(self.settings.work), report)
+
+    def test_a_changed_order_gets_the_card_again_and_no_old_fault(self):
+        folder = self.put(self.pi, "one")
+        self.card, self.during = True, lambda _: setattr(self, "busy", "hot")
+        good, faults = self.box, [OrderFailed("no card for the page")]
+
+        def box(box, *words):
+            if faults:
+                raise faults.pop()
+            good(box, *words)
+
+        self.box = box
+        self.work()
+        sums = folder / "SHA256SUMS"
+        sums.write_text(sums.read_text("utf-8").replace("  index", " *index"), "utf-8")
+        self.during, self.busy = lambda _: None, ""
+        self.work()
+        report = self.report(self.pi, "one")
+        self.assertEqual(
+            (report["graphics_card"], report["graphics_card_fault"]), (True, "")
+        )
+
+    def test_a_note_of_an_older_version_is_still_read(self):
+        self.put(self.pi, "one")
+        self.station.look()
+        path = self.settings.work / "pi/one/note.json"
+        note = json.loads(path.read_text("utf-8"))
+        del note["card_fault"]
+        path.write_text(json.dumps(note), encoding="utf-8")
+        self.start()
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["state"], "done")
 
     def test_the_list_for_the_sender_comes_from_the_descriptions_that_check(self):
         self.station.look()

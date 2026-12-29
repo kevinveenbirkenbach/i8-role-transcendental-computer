@@ -182,8 +182,8 @@ def install(home, source):
     settings.senders.mkdir(mode=0o711, exist_ok=True)
     places = [(source / part, PROGRAM / part, 0o644) for part in PARTS]
     places += [
-        (source / "transcendental-computer", COMMAND, 0o755),
-        (source / SERVICE, UNIT, 0o644),
+        (source / "system/command.sh", COMMAND, 0o755),
+        (source / "system/unit.service", UNIT, 0o644),
     ]
     begun = (home / FILE, PROGRAM / FILE, 0o644)
     changed = not all(same(here, there) for here, there, _ in [*places, begun])

@@ -87,9 +87,10 @@ class Station:
         if note.reason:
             return note.reason
         if self.busy:
-            return f"the big computer is busy: {self.busy}"
+            return f"the big computer is busy: {self.busy}{note.lost}"
         before = place - 1 + (self.running is not None)
-        return f"orders before this one: {before}" if before else "it is the next one"
+        turn = f"orders before this one: {before}" if before else "it is the next one"
+        return f"{turn}{note.lost}"
 
     def others(self):
         """Returns: whether an order of another sender could begin now."""
@@ -336,7 +337,7 @@ class Station:
             )
             note.state, note.reason = (
                 state.WAITING,
-                "the big computer has a fault and tries again later",
+                f"the big computer has a fault and tries again later{note.lost}",
             )
             self.book.keep(note)
         except SystemExit:

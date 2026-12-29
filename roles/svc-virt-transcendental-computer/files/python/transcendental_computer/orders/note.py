@@ -3,6 +3,8 @@ import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from transcendental_computer.orders.safe import sync
+
 WAITING, RUNNING, DONE, FAILED, CANCELLED = (
     "waiting",
     "running",
@@ -34,6 +36,10 @@ class Note:
     sentence: str
     finished: float
     delete_on: str
+    card_fault: str = ""
+    falls: int = 0
+    card_falls: int = 0
+    lost_seconds: float = 0
 
     @classmethod
     def new(cls, sender, order, seen, size):
@@ -57,6 +63,28 @@ class Note:
             0,
             "",
         )
+
+    def count_fall(self, card, number):
+        """
+        Args:
+            card: whether the run has the graphics card.
+            number: 1 before the run, because nobody knows yet whether the computer survives it, and -1 after it.
+        """
+        if card:
+            self.card_falls += number
+        else:
+            self.falls += number
+
+    @property
+    def lost(self):
+        """
+        Returns:
+            How much of its time went to runs that were interrupted, as the end of a sentence, or nothing.
+        """
+        minutes = round(self.lost_seconds / 60)
+        if not minutes:
+            return ""
+        return f"; interruptions took {minutes} minute{'s' if minutes > 1 else ''} of its time"
 
     @property
     def over(self):
@@ -93,6 +121,7 @@ class Book:
             file.flush()
             os.fsync(file.fileno())
         draft.replace(home / FILE)
+        sync(home)
         self.notes[note.sender, note.order] = note
 
     def of(self, sender):

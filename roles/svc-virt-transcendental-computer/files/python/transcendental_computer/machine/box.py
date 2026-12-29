@@ -32,6 +32,10 @@ class OrderFailed(Exception):
     pass
 
 
+class OutOfTime(OrderFailed):
+    pass
+
+
 class ComputerFault(Exception):
     pass
 
@@ -280,7 +284,7 @@ class Box:
         if self.reason is None and pulse():
             self.reason = Cancelled()
         if self.reason is None and now > self.end and not self.still:
-            self.reason = TimeoutError("the work was not done in the time it has")
+            self.reason = OutOfTime("the work was not done in the time it has")
         if self.reason is not None:
             self.wake()
             docker("kill", "--signal=TERM", NAME)
@@ -323,7 +327,7 @@ class Box:
         Args:
             parcel: took the files of the box.
         """
-        if isinstance(self.reason, Cancelled):
+        if isinstance(self.reason, (Cancelled, OutOfTime)):
             raise self.reason
         if self.reason is not None:
             raise OrderFailed(str(self.reason))

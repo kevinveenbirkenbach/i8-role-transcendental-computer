@@ -5,7 +5,7 @@ from transcendental_computer.machine import maker
 from transcendental_computer.orders import order
 from transcendental_computer.senders import Sender
 
-from ._case import StationCase
+from .._case import StationCase
 
 
 class TestLinks(StationCase):

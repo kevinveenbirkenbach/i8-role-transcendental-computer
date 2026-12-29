@@ -31,7 +31,7 @@ class TestFirst(StationCase):
         for kind in self.kinds:
             with self.subTest(kind):
                 code, said = self.order(kind)
-                self.assertEqual(code, 0, said)
+                self.assertFalse(code, said)
                 self.assertRegex(said, "OK: the result lies in .*/first/results/")
 
     def test_a_failed_example_gives_the_reason_and_the_place_of_the_log(self):

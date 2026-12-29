@@ -5,7 +5,7 @@ from unittest import TestCase, main
 from transcendental_computer.machine.box import ComputerFault, OrderFailed
 from transcendental_computer.orders.line import in_turn
 
-from ._case import DAY, StationCase
+from .._case import DAY, StationCase
 
 
 class TestInTurn(TestCase):

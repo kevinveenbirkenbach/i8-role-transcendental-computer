@@ -99,6 +99,7 @@ class Answers:
             "state": answer.ending,
             "sentence": sentence,
             "seconds_of_work": round(note.used_seconds, 1),
+            "seconds_lost_to_interruptions": round(note.lost_seconds, 1),
             "ended_at": now(),
         } | answer.report
         status = {

@@ -63,7 +63,7 @@ It lies in `results` under the name of the order.
 | File | What it says |
 | --- | --- |
 | `status.json` | `state` is `waiting`, `running`, `done`, `failed` or `cancelled`. Also the `place` in the line, the `percent` that are done, a `sentence` with the reason, when it was written and when everything is deleted |
-| `report.json` | the values, how many seconds the work took and whether a graphics card did it |
+| `report.json` | the values, how many seconds the work took, how many of them were lost to interruptions, and whether a graphics card did it. When the card failed and the processor did the work, `graphics_card_fault` says why |
 | `log.txt` | what the box said, cut at a set size |
 | `SHA256SUMS` | the sums of the result, the report and the log |
 | `DONE` or `FAILED` | the last file. `FAILED` holds one sentence that says why |
@@ -71,6 +71,10 @@ It lies in `results` under the name of the order.
 An order that ended is never worked on again. Use a new name for a new try.
 
 If a file is missing or a sum is wrong, the order waits, because the files may still be on their way. After 3 hours it ends as `FAILED`.
+
+When the big computer is interrupted during the work, for example because Docker starts anew, the unfinished part begins again. Its time counts all the same. While the order waits, the `sentence` in `status.json` says how many minutes that took, and at the end `report.json` does.
+
+An order can bring the big computer down, for example because of the graphics card. After three times without a finished piece in between, the processor does the work. When the computer goes down three times with the processor too, the order ends as `FAILED`. A changed order begins anew.
 
 ## Cancel an order
 
