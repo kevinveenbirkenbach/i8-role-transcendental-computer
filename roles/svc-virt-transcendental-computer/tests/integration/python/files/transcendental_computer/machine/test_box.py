@@ -124,14 +124,73 @@ class TestBox(BoxCase):
         self.assertLess(report["seconds_of_work"], 3)
 
     def test_a_silent_box_goes_when_the_program_is_stopped(self):
-        def stop():
-            if boxes():
-                raise SystemExit
-            return False
-
-        self.station.pulse = stop
+        self.stop_with(1)
         with self.assertRaises(SystemExit):
             self.probe("hang")
+        self.assertEqual(boxes(), [])
+
+    def stop_with(self, many):
+        """
+        Args:
+            many: boxes that must work before the program is stopped.
+        """
+        true_tend = self.station.tend
+
+        def tend(seconds):
+            if len(boxes()) == many:
+                raise SystemExit
+            true_tend(seconds)
+
+        self.station.tend = tend
+
+    def two(self, *names):
+        """
+        Args:
+            names: of two orders, each says what its box does. Both work at the same time.
+        """
+        self.places = 2
+        for name in names:
+            self.put(name, {"kind": "probe", "does": name})
+        self.station.turn()
+
+    def cancel(self, name):
+        (self.sender.folder / "orders" / name / "CANCEL").touch()
+
+    def test_a_box_that_fails_leaves_the_one_beside_it_working(self):
+        self.two("fail", "hang")
+        self.failed("fail", "the probe fails")
+        self.assertEqual(self.status("hang")["state"], "running")
+        self.assertEqual(len(boxes()), 1)
+        self.cancel("hang")
+        self.station.turn()
+        self.assertEqual(self.status("hang")["state"], "cancelled")
+        self.assertEqual(boxes(), [])
+
+    def test_a_box_that_works_gets_the_cores_that_become_free(self):
+        self.cores = 1
+        self.two("hang", "look")
+        self.assertEqual(self.status("look")["state"], "done")
+        given = []
+        for self.cores in (1, 0.25):
+            self.station.tend(0)
+            seen = docker("inspect", "--format={{.HostConfig.NanoCpus}}", *boxes())
+            given.append(int(seen.stdout) / 10**9)
+        self.assertEqual(given, [1, 0.25])
+        self.cancel("hang")
+        self.station.turn()
+        self.assertEqual(boxes(), [])
+
+    def test_the_kernel_says_how_much_memory_a_box_has(self):
+        self.two("hang", "look")
+        self.assertGreater(self.station.works.runs[0].box.held(), 0)
+        self.cancel("hang")
+        self.station.turn()
+        self.assertEqual(boxes(), [])
+
+    def test_a_stop_leaves_none_of_two_boxes(self):
+        self.stop_with(2)
+        with self.assertRaises(SystemExit):
+            self.two("hang", "spin")
         self.assertEqual(boxes(), [])
 
 

@@ -91,6 +91,11 @@ class TestSenders(TestCase):
         with self.assertRaises(senders.SenderError):
             self.senders.remove("pi")
 
+    def test_a_sender_that_is_removed_meanwhile_does_not_hide_the_others(self):
+        self.senders.add("pi", KEY, "")
+        (self.senders.list / "gone.json").symlink_to(self.home / "nothing")
+        self.assertEqual([each.name for each in self.senders.all()], ["pi"])
+
     def test_adding_twice_changes_nothing(self):
         first = self.senders.add("pi", KEY, "")
         self.assertEqual(

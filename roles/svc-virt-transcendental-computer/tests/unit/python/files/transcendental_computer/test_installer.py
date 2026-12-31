@@ -1,6 +1,8 @@
 import contextlib
+import fcntl
 import functools
 import io
+import os
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +10,7 @@ from unittest import TestCase, main, mock
 
 from transcendental_computer import installer
 from transcendental_computer.settings import SettingsError, load
+from transcendental_computer.settings_text import LOCK
 
 from ._case import FILES
 
@@ -140,6 +143,36 @@ class TestInstall(TestCase):
         self.install()
         self.assertEqual(path.read_text("utf-8"), mine)
 
+    def test_an_update_brings_new_settings_to_the_old_ones_and_says_so(self):
+        path = self.etc / "settings.toml"
+        whole = path.read_text("utf-8")
+        head, _, rest = whole.partition("[boxes]\n")
+        old = head + "[polite]" + rest.partition("[polite]")[2]
+        path.write_text(old, encoding="utf-8")
+        with self.assertRaisesRegex(SettingsError, "boxes"):
+            load(self.etc)
+        self.assertRegex(self.install(), "NOTE: .* new settings now: boxes.at_once")
+        self.assertEqual(load(self.etc).at_once, load(FILES).at_once)
+        self.assertIn("nothing changed", self.install())
+
+    def test_no_other_program_changes_the_settings_during_an_update(self):
+        path = self.etc / "settings.toml"
+        head, _, rest = path.read_text("utf-8").partition("[rest]\n")
+        old = head + "[polite]" + rest.partition("[polite]")[2]
+        path.write_text(old, encoding="utf-8")
+        write = installer.settings_text.write
+
+        def busy(*words):
+            number = os.open(self.etc / LOCK, os.O_RDWR)
+            self.addCleanup(os.close, number)
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(number, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            write(*words)
+
+        with mock.patch.object(installer.settings_text, "write", busy):
+            self.assertIn("rest.pause", self.install())
+        self.assertFalse(load(self.etc).pause)
+
     def test_a_changed_file_is_put_right_and_an_old_one_goes(self):
         self.install()
         (self.home / "program/kinds/film/kind.toml").write_text("x", encoding="utf-8")
@@ -161,14 +194,19 @@ class TestInstall(TestCase):
         self.assertIn("restart", self.calls)
         self.assertIn("nothing changed", self.install())
 
-    def test_changed_settings_reach_the_running_program(self):
+    def test_only_another_folder_ends_the_boxes_that_work(self):
         self.install()
-        path = self.etc / "settings.toml"
-        path.write_text(
-            path.read_text("utf-8").replace("polite", "always", 1), encoding="utf-8"
-        )
-        self.install()
-        self.assertIn("restart", self.calls)
+        path, lib = self.etc / "settings.toml", str(self.home / "lib")
+        for old, new, restarts in (
+            ("polite", "always", False),
+            (lib, f"{lib}-2", True),
+            ("always", "polite", False),
+        ):
+            text = path.read_text("utf-8").replace(old, new, 1)
+            path.write_text(text, encoding="utf-8")
+            self.install()
+            with self.subTest(new):
+                self.assertEqual("restart" in self.calls, restarts)
 
     def test_a_folder_with_files_of_somebody_else_is_refused(self):
         work = self.home / "lib/transcendental-computer/work"

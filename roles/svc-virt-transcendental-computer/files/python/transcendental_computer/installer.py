@@ -5,9 +5,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from transcendental_computer import settings_text
 from transcendental_computer.machine.box import ComputerFault, docker
 from transcendental_computer.orders.kind import read_all
-from transcendental_computer.settings import FILE, load
+from transcendental_computer.settings import FILE, SettingsError, load
 
 PROGRAM = Path("/usr/local/lib/transcendental-computer")
 COMMAND = Path("/usr/local/bin/transcendental-computer")
@@ -176,17 +177,18 @@ def install(home, source):
     if not (home / FILE).exists():
         place(source / FILE, home / FILE, 0o644)
         print(f"OK: the settings lie in {home / FILE}")
+    renew_settings(home / FILE, source / FILE)
     settings = load(home)
     settings.claim()
     settings.work.mkdir(mode=0o700, parents=True, exist_ok=True)
     settings.senders.mkdir(mode=0o711, exist_ok=True)
     places = [(source / part, PROGRAM / part, 0o644) for part in PARTS]
     places += [
-        (source / "transcendental-computer", COMMAND, 0o755),
-        (source / SERVICE, UNIT, 0o644),
+        (source / "system/command.sh", COMMAND, 0o755),
+        (source / "system/unit.service", UNIT, 0o644),
     ]
-    begun = (home / FILE, PROGRAM / FILE, 0o644)
-    changed = not all(same(here, there) for here, there, _ in [*places, begun])
+    there = all(same(here, there) for here, there, _ in places)
+    changed = not (there and works_in(settings.folder))
     if changed:
         (PROGRAM / FILE).unlink(missing_ok=True)
     for each in places:
@@ -196,7 +198,7 @@ def install(home, source):
         run("systemctl", "daemon-reload")
         run("systemctl", "enable", SERVICE)
         run("systemctl", "restart", SERVICE)
-        place(*begun)
+        place(home / FILE, PROGRAM / FILE, 0o644)
     else:
         run("systemctl", "enable", "--now", SERVICE)
     for hint in hints:
@@ -207,13 +209,58 @@ def install(home, source):
     return 0
 
 
+def works_in(folder):
+    """
+    Args:
+        folder: of the settings.
+
+    Returns:
+        Whether the program was started with this folder. It reads all other settings again while it works.
+    """
+    try:
+        return load(PROGRAM).folder == folder
+    except SettingsError:
+        return False
+
+
+def renew_settings(path, shipped):
+    """
+    Args:
+        path: the settings of the owner. What is new in this version comes to them, and what the owner wrote stays.
+        shipped: the settings that come with this version.
+    """
+    with settings_text.held(path.parent):
+        try:
+            text, names = settings_text.complete(
+                settings_text.read(path), settings_text.read(shipped)
+            )
+        except (ValueError, settings_text.NotChanged) as error:
+            raise SettingsError(
+                f"{path} cannot be brought up to date: {error}"
+            ) from error
+        if names:
+            settings_text.write(path, text)
+            print(f"NOTE: {path} has these new settings now: {', '.join(names)}")
+
+
+def with_own_image(kinds):
+    """
+    Args:
+        kinds: the folder with all kinds of work.
+
+    Returns:
+        Those whose image this program makes. An image the owner named is never built, renewed or removed.
+    """
+    return [kind for kind in read_all(kinds).values() if not kind.asks_owner]
+
+
 def build(kinds, *more):
     """
     Args:
         kinds: the folder with all kinds of work.
         more: words for docker, for example that nothing of an earlier image is used.
     """
-    for kind in read_all(kinds).values():
+    for kind in with_own_image(kinds):
         print(
             f"The image for {kind.name} is made, the first time takes some minutes.",
             flush=True,
@@ -267,8 +314,8 @@ def uninstall(home, settings, senders):
         senders.remove(sender.name)
         places.append(sender.folder)
     try:
-        for kind in read_all(PROGRAM / "kinds"):
-            docker("image", "rm", "--force", f"transcendental-computer/{kind}")
+        for kind in with_own_image(PROGRAM / "kinds"):
+            docker("image", "rm", "--force", kind.image)
         prune()
     except ComputerFault as error:
         print(f"NOTE: the images stay: {error}")

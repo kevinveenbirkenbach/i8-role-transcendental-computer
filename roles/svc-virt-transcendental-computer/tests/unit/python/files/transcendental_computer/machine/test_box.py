@@ -67,7 +67,7 @@ class TestJudge(TestCase):
     def setUp(self):
         with tempfile.TemporaryDirectory() as place:
             self.log = box.Log(Path(place) / "log.txt", 0)
-        computer = SimpleNamespace(settings=load(FILES), too_hot=bool)
+        computer = SimpleNamespace(settings=load(FILES))
         film = read_all(FILES / "kinds")["film"]
         self.box = box.Box(film, False, self.log, computer)
 
@@ -91,8 +91,8 @@ class TestJudge(TestCase):
             (box.ComputerFault, {"Status": "created"}),
             (box.Interrupted, {"Status": "running"}),
             (box.OrderFailed, {"OOMKilled": True, "ExitCode": 137}),
-            (box.Interrupted, {"ExitCode": 137}),
-            (box.Interrupted, {"ExitCode": 143}),
+            (box.Killed, {"ExitCode": 137}),
+            (box.Killed, {"ExitCode": 143}),
             (box.OrderFailed, {"ExitCode": 125}),
             (box.OrderFailed, {"whole": False}),
         ):

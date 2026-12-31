@@ -20,7 +20,8 @@ kinds/film/
 | `results` | the names of the files that may come out, `*` stands for any signs |
 | `[limits]` | memory, processors, processes, room for files in memory, size and number of the results, minutes for the whole work and for one run |
 | `[fields.NAME]` | one field: `about` and `type`. With `without` it may be missing, and `without` says what happens then |
-| `[pieces]` | optional. The work is done in pieces: `field` is the number that is divided, `size` the size of a piece, `results` the files of a piece |
+| `asks_owner` | optional. With `true` this kind has no image of its own, see [below](#a-kind-that-asks-the-owner) |
+| `[pieces]` | optional. The work is done in pieces, several at the same time when the computer has room: `field` is the number that is divided, `size` the size of a piece, `results` the files of a piece |
 
 | Type | Needs | May have |
 | --- | --- | --- |
@@ -28,10 +29,13 @@ kinds/film/
 | `choice` | `choices` | |
 | `whole` | `least`, `most` | `step`, `above` another field |
 | `decimal` | `least`, `most` | `step`, `above` another field |
+| `words` | `most` words, `bytes` in all of them | |
 
 ## The image
 
-The box starts with the word `make`. With `[pieces]` it starts once for each piece before that, with `piece`, how many units lie before this piece, and how many it has.
+The box starts with the word `make`. With `[pieces]` it starts once for each piece before that, with `piece`, how many units lie before this piece, and how many it has. Pieces run in any order and beside each other, so none may need another one. `make` begins when all are there.
+
+The limits for memory, processors and processes hold for each box. The minutes and the size of the results hold for all pieces of an order together. The minutes are made for a box with all its processors: with half of them it gets twice the time.
 
 | It finds | What it is |
 | --- | --- |
@@ -53,6 +57,19 @@ film.mp4 2000
 `progress 40` tells the sender that 40 percent are done. What it writes to its error output goes into the log, and its last line there is the sentence of `FAILED` when it ends with another code than 0.
 
 When a run with the graphics card fails, the same work starts once more on the processor. So a kind should end with a fault when it does not reach the card.
+
+## A kind that asks the owner
+
+`task` runs a command that the sender wrote. So it is off until the owner says two things:
+
+1. The image, in the [settings](settings.md): `image` under `[task]`. It must lie on the big computer already, because no box fetches one.
+2. The senders, one by one: `sudo transcendental-computer allow NAME task`. `forbid NAME task` takes the permission away, and a task of this sender that works at this moment ends.
+
+Without both a sender does not find the kind in `kinds.json`, and an order for it fails like one for a kind that does not exist. A new sender never has the permission, also not one that was removed and added again. Neither a sender nor a [hub](steering.md) can give it.
+
+Give it only to senders whose commands you would let run in a closed box. A program that writes orders on its own and that nobody checks should not have it.
+
+Such a kind has a folder with `kind.toml`, `run.sh` and `example/`, and exactly one field with the type `words`. It never gets the graphics card. `run.sh` runs in the box, starts the command and hands over the result. The image needs `sh`, `cp`, `rm`, `mkdir`, `wc`, `cat` and `tar`, as Debian, Alpine and most images for programming languages have them. An image with `VOLUME` is not used, because nothing would limit what a box writes there.
 
 ## The film and the graphics card
 

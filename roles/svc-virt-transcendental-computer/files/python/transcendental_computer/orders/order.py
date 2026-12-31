@@ -190,6 +190,23 @@ def take(source, found, target, pulse):
             raise Incomplete(f"the sum of {name!a} is wrong")
 
 
+def kind_in(order, kinds):
+    """
+    Args:
+        order: the folder of an order as it lies there now, open.
+        kinds: all kinds of work, by name.
+
+    Returns:
+        The kind it names, only to show it. Nothing when that cannot be said yet.
+    """
+    try:
+        paper = json.loads(order.read(PAPER, MOST_TEXT))
+    except (OSError, ValueError, RecursionError):
+        return ""
+    name = paper.get("kind") if isinstance(paper, dict) else None
+    return name if isinstance(name, str) and name in kinds else ""
+
+
 def paper_of(folder, kinds):
     """
     Args:

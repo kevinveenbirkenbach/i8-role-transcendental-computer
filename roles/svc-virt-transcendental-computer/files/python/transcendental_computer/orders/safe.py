@@ -243,17 +243,40 @@ class Folder:
         return size, count
 
 
+def sync(path):
+    """
+    Args:
+        path: file or folder of this program; after this what it holds outlives a power cut.
+    """
+    number = os.open(path, READ)
+    try:
+        os.fsync(number)
+    finally:
+        os.close(number)
+
+
+def put_down(path, text):
+    """
+    Args:
+        path: of a file of this program. It holds either the old or the new text as a whole, also after a power cut.
+        text: the new one.
+    """
+    draft = path.with_name(f"{path.name}.draft")
+    with draft.open("w", encoding="utf-8") as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+    draft.replace(path)
+    sync(path.parent)
+
+
 def settle(folder):
     """
     Args:
         folder: of this program; after this all in it is on the disk and outlives a power cut.
     """
     for path in [*folder.rglob("*"), folder]:
-        number = os.open(path, READ)
-        try:
-            os.fsync(number)
-        finally:
-            os.close(number)
+        sync(path)
 
 
 def blocks(file):

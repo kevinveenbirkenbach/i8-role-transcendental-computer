@@ -3,9 +3,11 @@ import json
 import shutil
 import time
 
+from transcendental_computer.orders.kind import orderable, read
 from transcendental_computer.orders.order import NAME, READY, SUMS
 from transcendental_computer.orders.result import DONE, FAILED, STATUS
 from transcendental_computer.senders import ORDERS, RESULTS, SenderError
+from transcendental_computer.settings import TASK
 
 SENDER = "first"
 EXAMPLE = "example"
@@ -48,6 +50,10 @@ def run(settings, senders, kinds, kind):
     folder = settings.senders / SENDER
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     sender = senders.add(SENDER, "", str(folder))
+    if not orderable({kind: read(kinds / kind)}, settings.task_image, sender.kinds):
+        raise SenderError(
+            f"{kind} needs an image, named under [{TASK}] in the settings, and your permission: transcendental-computer allow {SENDER} {kind}"
+        )
     name = f"{time.strftime('%Y-%m-%d_%H%M%S')}-{kind}"
     order, answer = sender.folder / ORDERS / name, sender.folder / RESULTS / name
     shutil.copytree(example, order)

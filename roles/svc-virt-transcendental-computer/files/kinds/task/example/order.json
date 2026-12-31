@@ -1,0 +1,4 @@
+{
+  "kind": "task",
+  "command": ["sh", "count.sh", "words.txt"]
+}

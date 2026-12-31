@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+echo "$*" >>"${STAND_IN}/calls"
+case "$1" in
+create)
+    echo 7
+    ;;
+start)
+    exec cat "${STAND_IN}/$3"
+    ;;
+inspect)
+    echo '{"Status": "exited", "Error": "", "OOMKilled": false, "ExitCode": 0}'
+    ;;
+esac

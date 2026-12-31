@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
-from transcendental_computer import first
+from transcendental_computer import first, station
 from transcendental_computer.machine.box import BadOutput, Box, OrderFailed
 from transcendental_computer.orders.kind import read_all
 from transcendental_computer.orders.note import Book
@@ -53,8 +53,11 @@ class StationCase(TestCase):
         self.settings.work.mkdir(parents=True)
         self.senders, self.later, self.busy, self.card = [], 0, "", False
         self.boxes, self.during, self.missing = [], lambda _words: None, 0
+        self.places, self.parcel = 1, None
         self.kinds = read_all(FILES / "kinds")
         self.patch(Box, "run", lambda box, *words: self.box(box, *words))
+        self.patch(Box, "finish", self.finish)
+        self.patch(station, "clear", lambda: None)
         true_time = first.time.time
         self.patch(first.time, "time", lambda: true_time() + self.later)
         self.start()
@@ -69,23 +72,50 @@ class StationCase(TestCase):
         self.station = Station(self.computer(), lambda: self.senders, self.kinds, book)
 
     def computer(self):
-        """Returns: stands in for the real computer, as busy and with the card this test wants."""
+        """
+        Returns:
+            Stands in for the real computer, as busy, with the card and with room for as many boxes as this test wants.
+        """
         return SimpleNamespace(
             settings=self.settings,
             wait=lambda: self.busy,
+            beside=lambda many, _: "" if many < self.places else "all places are taken",
+            begun=lambda: None,
+            cores=lambda: 8,
             disk_missing=lambda: self.missing,
             has_card=lambda: self.card,
-            too_hot=bool,
+            stands_still=str,
+            refresh=lambda: None,
+            use=lambda card: {"graphics_card": card},
         )
 
-    def box(self, box, task, parcel, _pulse):
+    @staticmethod
+    def finish(_box, fault):
+        """
+        Args:
+            fault: with which the box ended, or nothing.
+        """
+        if fault:
+            raise fault
+
+    def look_all_the_time(self):
+        """Returns: nothing; from now on the station looks at the senders whenever it could."""
+        true_pulse = self.station.pulse
+
+        def pulse(work):
+            self.station.next_look = 0
+            return true_pulse(work)
+
+        self.station.pulse = pulse
+
+    def box(self, box, task, parcel, _ready):
         """
         Args:
             box: whose place this takes.
             task: what the real box would see and be told.
             parcel: gets what a real box would hand over.
         """
-        words = task.words
+        words, self.parcel = task.words, parcel
         self.boxes.append((next(iter(task.mounts)).parent.name, *words))
         self.during(words)
         name = "piece.h264" if words[0] == "piece" else box.kind.results[0]
@@ -129,6 +159,11 @@ class StationCase(TestCase):
     def status(self, sender, name):
         return json.loads(
             (self.answer(sender, name) / "status.json").read_text(encoding="utf-8")
+        )
+
+    def report(self, sender, name):
+        return json.loads(
+            (self.answer(sender, name) / "report.json").read_text(encoding="utf-8")
         )
 
     def names(self, sender, name):

@@ -14,6 +14,6 @@ permissions:
 
 jobs:
   verify:
-    uses: infinito-nexus/core/.github/workflows/call-role-verify.yml@e36fd72a1d83a77a565077525e82ce454fdeb849 # v17.0.0
+    uses: infinito-nexus/core/.github/workflows/call-role-verify.yml@a5de3b5646b27c88dea71666b0109cfe00cee1ad # v18.0.0
     with:
       role: svc-virt-transcendental-computer

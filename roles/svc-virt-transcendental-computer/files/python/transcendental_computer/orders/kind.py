@@ -1,10 +1,10 @@
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-FILE = "kind.toml"
+FILE, PROGRAM = "kind.toml", "run.sh"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 RESULT = re.compile(r"[a-z0-9][a-z0-9_-]{0,99}(\.[a-z0-9]{1,10}){1,2}")
 RESERVED = ("status.json", "report.json", "log.txt")
@@ -18,12 +18,14 @@ LIMITS = (
     "minutes",
     "run_minutes",
 )
-TOP = {"about", "card", "results", "limits", "fields", "pieces"}
+NEEDED = {"about", "card", "results", "limits", "fields"}
+TOP = NEEDED | {"pieces", "asks_owner"}
 SHAPES = {
     "file": {"endings"},
     "choice": {"choices"},
     "whole": {"least", "most"},
     "decimal": {"least", "most"},
+    "words": {"most", "bytes"},
 }
 MORE = {"about", "type", "without", "above", "step"}
 NUMERIC = {"whole": (int,), "decimal": (int, float)}
@@ -46,10 +48,36 @@ class Kind:
     limits: dict
     fields: dict
     pieces: dict | None
+    program: str = ""
+    owners_image: str = ""
+
+    @property
+    def asks_owner(self):
+        """Returns: whether the owner names the image, and allows this kind to each sender one by one."""
+        return bool(self.program)
 
     @property
     def image(self):
-        return f"transcendental-computer/{self.name}"
+        own = f"transcendental-computer/{self.name}"
+        return self.owners_image if self.asks_owner else own
+
+    def told(self, words, paper):
+        """
+        Args:
+            words: what a box of this program would be told.
+            paper: the checked values of an order.
+
+        Returns:
+            What this box is told. In an image of the owner the command of the order stands word by word behind the program that starts it.
+        """
+        if not self.asks_owner:
+            return words
+        command = next(
+            paper[name]
+            for name, field in self.fields.items()
+            if field["type"] == "words"
+        )
+        return ("-c", self.program, self.name, "/order", "/tmp", *command)
 
     def takes(self, name, piece):
         """
@@ -133,9 +161,33 @@ def number_fault(field, value, _files):
     return ""
 
 
-FAULTS = {"file": file_fault, "choice": choice_fault} | dict.fromkeys(
-    NUMERIC, number_fault
-)
+def words_fault(field, value, _files):
+    """
+    Args:
+        field: its description.
+        value: what the order says.
+
+    Returns:
+        What is wrong with it, or nothing. No word is cut, joined or changed.
+    """
+    most, room = field["most"], field["bytes"]
+    fault = f"must be a list of 1 to {most} words with up to {room} bytes, the first one not empty"
+    if not isinstance(value, list) or not 0 < len(value) <= most or not value[0]:
+        return fault
+    if not all(type(each) is str and "\0" not in each for each in value):
+        return fault
+    try:
+        size = sum(len(each.encode()) for each in value)
+    except UnicodeEncodeError:
+        return fault
+    return fault if size > room else ""
+
+
+FAULTS = {
+    "file": file_fault,
+    "choice": choice_fault,
+    "words": words_fault,
+} | dict.fromkeys(NUMERIC, number_fault)
 
 
 def check_value(name, field, value, files):
@@ -161,6 +213,34 @@ def texts(value):
         and bool(value)
         and all(isinstance(each, str) and each for each in value)
     )
+
+
+def file_shape(field):
+    return "" if texts(field["endings"]) else "endings must be a list of words"
+
+
+def choice_shape(field):
+    sound = isinstance(field["choices"], list) and field["choices"]
+    return "" if sound else "choices must be a list"
+
+
+def words_shape(field):
+    counts = (field["most"], field["bytes"])
+    sound = all(type(each) is int and each > 0 for each in counts)
+    return "" if sound else "most and bytes must be whole numbers above 0"
+
+
+def number_shape(field):
+    ends, kinds = (field["least"], field["most"]), NUMERIC[field["type"]]
+    sound = all(type(each) in kinds for each in ends) and ends[0] <= ends[1]
+    return "" if sound else "least and most must be numbers, the smaller one first"
+
+
+WRONG_SHAPES = {
+    "file": file_shape,
+    "choice": choice_shape,
+    "words": words_shape,
+} | dict.fromkeys(NUMERIC, number_shape)
 
 
 def field_of(where, name, field, names):
@@ -190,24 +270,8 @@ def field_of(where, name, field, names):
         where,
         f"{name} names a field that is not there",
     )
-    if field["type"] == "file":
-        demand(
-            texts(field["endings"]), where, f"{name}.endings must be a list of words"
-        )
-    elif field["type"] == "choice":
-        demand(
-            isinstance(field["choices"], list) and field["choices"],
-            where,
-            f"{name}.choices must be a list",
-        )
-    else:
-        kinds = NUMERIC[field["type"]]
-        sound = (
-            type(field["least"]) in kinds
-            and type(field["most"]) in kinds
-            and field["least"] <= field["most"]
-        )
-        demand(sound, where, f"{name} needs least and most")
+    fault = WRONG_SHAPES[field["type"]](field)
+    demand(not fault, where, f"{name}: {fault}")
 
 
 def limits_of(where, limits):
@@ -240,6 +304,28 @@ def pieces_of(where, pieces, fields):
     )
 
 
+def program_of(where, paper):
+    """
+    Args:
+        where: the description of a kind that asks the owner.
+        paper: what it holds.
+
+    Returns:
+        The program that starts the command of an order in the image of the owner.
+    """
+    commands = [each for each in paper["fields"].values() if each["type"] == "words"]
+    sound = len(commands) == 1 and "without" not in commands[0]
+    demand(sound, where, "asks_owner needs exactly one field with words")
+    sound = not paper["card"] and "pieces" not in paper
+    demand(sound, where, "asks_owner goes without a graphics card and without pieces")
+    try:
+        program = where.with_name(PROGRAM).read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        raise KindError(f"{where}: {PROGRAM} cannot be read: {error}") from error
+    demand(program, where, f"{PROGRAM} is empty")
+    return program
+
+
 def read(folder):
     """
     Args:
@@ -253,19 +339,23 @@ def read(folder):
         paper = tomllib.loads(where.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise KindError(f"{where} cannot be read: {error}") from error
-    needed = TOP - {"pieces"}
     demand(
         NAME.fullmatch(folder.name),
         where,
         "the folder needs a name of small letters, digits and -",
     )
     demand(
-        needed <= paper.keys() <= TOP,
+        NEEDED <= paper.keys() <= TOP,
         where,
-        f"it must hold {', '.join(sorted(needed))}",
+        f"it must hold {', '.join(sorted(NEEDED))}",
     )
+    asks = paper.get("asks_owner", False)
     sound = isinstance(paper["about"], str) and type(paper["card"]) is bool
-    demand(sound, where, "about is a sentence, card yes or no")
+    demand(
+        sound and type(asks) is bool,
+        where,
+        "about is a sentence, card and asks_owner yes or no",
+    )
     demand(texts(paper["results"]), where, "results must be a list of file names")
     limits_of(where, paper["limits"])
     fields, pieces = paper["fields"], paper.get("pieces")
@@ -282,6 +372,7 @@ def read(folder):
         paper["limits"],
         fields,
         pieces,
+        program_of(where, paper) if asks else "",
     )
 
 
@@ -300,10 +391,27 @@ def read_all(folder):
     }
 
 
-def offer(kinds, settings):
+def orderable(kinds, image, allowed):
     """
     Args:
         kinds: all kinds of work, by name.
+        image: that the owner named for commands of a sender, or nothing.
+        allowed: the names of the kinds the owner allowed this sender one by one.
+
+    Returns:
+        What this sender may order. A kind that asks the owner is among it only with an image and with the permission.
+    """
+    return {
+        name: replace(kind, owners_image=image) if kind.asks_owner else kind
+        for name, kind in kinds.items()
+        if not kind.asks_owner or image and name in allowed
+    }
+
+
+def offer(kinds, settings):
+    """
+    Args:
+        kinds: that this sender may order, by name.
         settings: hold the limits of a sender.
 
     Returns:

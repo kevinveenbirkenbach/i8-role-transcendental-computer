@@ -13,6 +13,7 @@
       ansible.builtin.include_tasks: "{{ role_path }}/tasks/01_install.yml"
       vars:
         TRANSCENDENTAL_COMPUTER_MODE: polite
+        TRANSCENDENTAL_COMPUTER_SETTINGS: "{{ lookup('file', role_path ~ '/files/settings.toml') | regex_replace('(?m)^disk_gigabytes = .*$', 'disk_gigabytes = 1') }}"
         TRANSCENDENTAL_COMPUTER_SENDERS:
           - name: pi
             key: "{{ lookup('file', '/root/key.pub') }}"
