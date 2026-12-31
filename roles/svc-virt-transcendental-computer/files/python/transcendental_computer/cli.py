@@ -20,7 +20,7 @@ from transcendental_computer.senders import (
     Senders,
     unfinished,
 )
-from transcendental_computer.settings import SettingsError, load
+from transcendental_computer.settings import TASK, SettingsError, load
 from transcendental_computer.station import Station
 from transcendental_computer.steering.command import run as steer
 
@@ -192,7 +192,7 @@ def permit(settings, senders, name, kind, allowed):
     print(f"OK: {name} {'may' if allowed else 'may not'} order {kind}")
     if allowed and not settings.task_image:
         print(
-            f"NOTE: nobody can order it before you name an image under [{kind}] in the settings."
+            f"NOTE: nobody can order it before you name an image under [{TASK}] in the settings."
         )
     return 0
 

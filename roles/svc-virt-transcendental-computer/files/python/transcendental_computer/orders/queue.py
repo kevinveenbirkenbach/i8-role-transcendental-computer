@@ -31,11 +31,24 @@ class Queue:
         Returns:
             Whether it could be worked on now.
         """
+        if self.held_back(note):
+            return False
         others = (each for each in self.book.of(note.sender) if each is not note)
         full = sum(each.made for each in others) > self.computer.settings.sender_bytes
         if full or note.reason == FULL:
             note.reason = FULL if full else ""
         return not full and note.aside_until <= time.time()
+
+    def held_back(self, note):
+        """
+        Args:
+            note: of an order.
+
+        Returns:
+            Whether the owner paused or cancelled it.
+        """
+        wish = self.book.wish(note)
+        return wish.pause or wish.cancel
 
     def next(self):
         """Returns: the order for which a box can begin at this moment, or nothing."""
@@ -116,7 +129,7 @@ class Queue:
         Returns:
             Whether a further box could work on it now.
         """
-        if note.over or note.sender not in self.known or self.book.wish(note).pause:
+        if note.over or note.sender not in self.known or self.held_back(note):
             return False
         work = self.works.of(note)
         if not work:

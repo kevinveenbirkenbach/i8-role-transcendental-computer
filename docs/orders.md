@@ -91,7 +91,7 @@ An order that ended is never worked on again. Use a new name for a new try.
 
 If a file is missing or a sum is wrong, the order waits, because the files may still be on their way. After 3 hours it ends as `FAILED`.
 
-When the big computer is interrupted during the work, for example because Docker starts anew, the unfinished part begins again. Its time counts all the same, except after a power cut or a crash of the whole computer: then nobody knows how long it took. While the order waits, the `sentence` in `status.json` says how many minutes that took, and at the end `report.json` does.
+When the big computer is interrupted during the work, for example because Docker starts anew, the unfinished part begins again. Its time counts all the same, except after a power cut, a crash of the whole computer or when the program itself was killed: then nobody knows how long it took. While the order waits, the `sentence` in `status.json` says how many minutes that took, and at the end `report.json` does.
 
 An order can bring the big computer down, for example because of the graphics card. After three times without a finished piece in between, the processor does the work. When the computer goes down three times with the processor too, the order ends as `FAILED`. A changed order begins anew. When several orders were at work at that moment, none of them is blamed: each goes on alone until it is clear that it does no harm.
 

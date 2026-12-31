@@ -232,11 +232,7 @@ class Station:
         """Returns: whether an order ended because it kept the others from the disk."""
         waiting = [self.book.notes[key] for key in line(self.book, self.works.all)]
         waiting = [note for note in waiting if note.sender in self.known]
-        ready = [
-            note
-            for note in waiting
-            if self.queue.may_begin(note) and not self.book.wish(note).pause
-        ]
+        ready = [note for note in waiting if self.queue.may_begin(note)]
         for note in self.room.blockers(waiting, ready):
             self.answers.reply(self.known[note.sender], note, state.FAILED, NO_ROOM)
             if note.over:
@@ -255,7 +251,7 @@ class Station:
     def start(self, note):
         """
         Args:
-            note: of the order that gets one more box. Should this program die now, others get their turn first. While its files were copied the others went on, so the room for its first box is looked at once more.
+            note: of the order that gets one more box. Should this program die now, others get their turn first. While its files were copied the others went on, and the owner may have paused it or taken a permission away, so all of this is looked at once more before its first box.
         """
         work = self.works.of(note)
         try:
@@ -263,7 +259,9 @@ class Station:
                 work = Work(self.known[note.sender], note, self.book.home(note))
                 self.works.open(work)
                 self.open(work)
-                if self.works.awake and not self.queue.has_room(note):
+                self.keep_to_permissions()
+                full = self.works.awake and not self.queue.has_room(note)
+                if work.paused or full:
                     return
             if not work.ending:
                 self.begin(work)

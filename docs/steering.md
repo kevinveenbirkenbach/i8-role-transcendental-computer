@@ -17,7 +17,7 @@ sudo transcendental-computer steer order pause pi/my-film --by Ada --signature 6
 | `order pause SENDER/ORDER` | the boxes of this order stand still, and no further one begins |
 | `order go SENDER/ORDER` | ends the pause. The boxes of the order go on one after the other, as soon as there is room beside those that work, and before any new box |
 | `order cancel SENDER/ORDER` | ends the order. The sender reads that the owner cancelled it |
-| `order move SENDER/ORDER` | puts the order at the front of the line. The one moved last is the next one |
+| `order move SENDER/ORDER` | puts the order at the front of the line. The one moved last is the next one. Only an order whose finished pieces have to be joined still goes before it |
 
 A change counts at the next look of the program, a few seconds later (`look_seconds`), without a restart.
 

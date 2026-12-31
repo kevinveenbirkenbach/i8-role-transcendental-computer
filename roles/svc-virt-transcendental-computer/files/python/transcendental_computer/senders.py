@@ -10,6 +10,7 @@ from pathlib import Path
 from transcendental_computer.orders.order import NAME as ORDER_NAME
 from transcendental_computer.orders.order import READY
 from transcendental_computer.orders.safe import Folder
+from transcendental_computer.settings_text import held
 
 NAME = re.compile(r"[a-z][a-z0-9-]{0,24}")
 KEY = re.compile(
@@ -41,7 +42,8 @@ class Senders:
             home: the folder of the settings; it also lists the senders and holds their keys.
             settings: of this computer.
         """
-        self.list, self.keys, self.settings = home / "senders", home / "keys", settings
+        self.home, self.settings = home, settings
+        self.list, self.keys = home / "senders", home / "keys"
 
     def all(self):
         """Returns: all senders of this moment. One may be removed while they are read."""
@@ -88,6 +90,20 @@ class Senders:
             )
         if bool(key) == bool(folder):
             raise SenderError("name either an SSH key or a folder")
+        self.home.mkdir(parents=True, exist_ok=True)
+        with held(self.home):
+            return self.write(name, key, folder)
+
+    def write(self, name, key, folder):
+        """
+        Args:
+            name: of the sender; only one program at a time reads and writes what is known of the senders, else a permission that was just taken away would come back.
+            key: the public SSH key, or nothing.
+            folder: that a cloud program keeps in step, or nothing.
+
+        Returns:
+            The sender.
+        """
         there = self.one(name)
         sender = (
             self.by_folder(name, folder)
@@ -127,12 +143,13 @@ class Senders:
             kind: that asks the owner.
             allowed: whether the sender may order it from now on.
         """
-        sender = self.one(name)
-        if not sender:
-            raise SenderError(f"there is no sender {name}")
-        others = set(sender.kinds) - {kind}
-        kinds = tuple(sorted(others | ({kind} if allowed else set())))
-        self.keep(replace(sender, kinds=kinds))
+        with held(self.home):
+            sender = self.one(name)
+            if not sender:
+                raise SenderError(f"there is no sender {name}")
+            others = set(sender.kinds) - {kind}
+            kinds = tuple(sorted(others | ({kind} if allowed else set())))
+            self.keep(replace(sender, kinds=kinds))
 
     def by_folder(self, name, folder):
         path = Path(folder)
@@ -223,15 +240,16 @@ class Senders:
         Returns:
             The sender as it was.
         """
-        sender = self.one(name)
-        if not sender:
-            raise SenderError(f"there is no sender {name}")
-        if sender.account:
-            shutil.rmtree(self.keys / name, ignore_errors=True)
-            self.close(sender.account)
-            os.chown(sender.folder, 0, 0)
-            sender.folder.chmod(0o700)
-        (self.list / f"{name}.json").unlink()
+        with held(self.home):
+            sender = self.one(name)
+            if not sender:
+                raise SenderError(f"there is no sender {name}")
+            if sender.account:
+                shutil.rmtree(self.keys / name, ignore_errors=True)
+                self.close(sender.account)
+                os.chown(sender.folder, 0, 0)
+                sender.folder.chmod(0o700)
+            (self.list / f"{name}.json").unlink()
         return sender
 
     @staticmethod

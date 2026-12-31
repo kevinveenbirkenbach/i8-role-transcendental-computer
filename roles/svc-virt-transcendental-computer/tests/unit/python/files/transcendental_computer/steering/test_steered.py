@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import UTC, datetime
-from unittest import main
+from unittest import main, mock
 
 from transcendental_computer.machine import maker
 from transcendental_computer.machine.computer import PAUSED
@@ -234,6 +234,24 @@ class TestOrders(SteeredCase):
         self.turns(1)
         self.assertEqual(self.status(self.zero, "large")["state"], "waiting")
 
+    def test_no_order_goes_from_a_full_disk_for_one_that_was_cancelled(self):
+        for name in ("small", "large"):
+            self.put(self.zero, name, pictures=10)
+        self.station.look()
+        self.good("order", "cancel", "zero/small")
+        self.fill_the_disk()
+        true_reply = self.station.answers.reply
+
+        def reply(sender, note, *words):
+            if note.order != "small":
+                true_reply(sender, note, *words)
+
+        with mock.patch.object(self.station.answers, "reply", reply):
+            self.turns(1)
+            self.pass_minutes()
+            self.turns(1)
+        self.assertEqual(self.status(self.zero, "large")["state"], "waiting")
+
     def test_an_order_that_is_paused_in_the_line_does_not_begin(self):
         self.put(self.pi, "one", pictures=10)
         self.put(self.zero, "two", pictures=10)
@@ -245,6 +263,34 @@ class TestOrders(SteeredCase):
         self.good("order", "go", "pi/one")
         self.work()
         self.assertEqual(self.worked(), ["two", "one"])
+
+    def test_an_order_that_is_paused_while_it_is_copied_begins_no_box(self):
+        self.put(self.pi, "one", pictures=10)
+        true_take = maker.take
+
+        def take(*words):
+            self.good("order", "pause", "pi/one")
+            self.station.look()
+            true_take(*words)
+
+        with mock.patch.object(maker, "take", take):
+            self.work()
+        self.station.look()
+        self.assertEqual(self.boxes, [])
+        self.assertEqual(self.status(self.pi, "one")["sentence"], HELD)
+        self.good("order", "go", "pi/one")
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["state"], "done")
+
+    def test_a_cancelled_order_begins_no_box_when_the_sender_cannot_be_told(self):
+        self.put(self.pi, "one", pictures=10)
+        self.station.look()
+        self.good("order", "cancel", "pi/one")
+        with mock.patch.object(self.station.answers, "reply"):
+            self.turns(2)
+        self.assertEqual(self.boxes, [])
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["sentence"], BY_OWNER)
 
     def test_the_owner_cancels_one_order_that_waits_and_one_that_works(self):
         self.places = 1

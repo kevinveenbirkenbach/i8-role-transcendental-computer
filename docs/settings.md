@@ -1,6 +1,6 @@
 # Settings
 
-All settings stand in `/etc/transcendental-computer/settings.toml`. A change counts after a few seconds, also for boxes that work already. As long as the file has a fault, the last good settings count, and `journalctl --unit transcendental-computer` says what is wrong.
+All settings stand in `/etc/transcendental-computer/settings.toml`. A change counts after a few seconds, also for boxes that work already. Only `grace_seconds` and `log_kilobytes` count from the next box on. As long as the file has a fault, the last good settings count, and `journalctl --unit transcendental-computer` says what is wrong.
 
 Only another `folder` needs a restart. An order that is running goes on after its last finished piece.
 

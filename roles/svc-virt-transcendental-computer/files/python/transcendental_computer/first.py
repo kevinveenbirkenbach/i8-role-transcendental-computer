@@ -7,6 +7,7 @@ from transcendental_computer.orders.kind import orderable, read
 from transcendental_computer.orders.order import NAME, READY, SUMS
 from transcendental_computer.orders.result import DONE, FAILED, STATUS
 from transcendental_computer.senders import ORDERS, RESULTS, SenderError
+from transcendental_computer.settings import TASK
 
 SENDER = "first"
 EXAMPLE = "example"
@@ -51,7 +52,7 @@ def run(settings, senders, kinds, kind):
     sender = senders.add(SENDER, "", str(folder))
     if not orderable({kind: read(kinds / kind)}, settings.task_image, sender.kinds):
         raise SenderError(
-            f"{kind} needs an image, named under [{kind}] in the settings, and your permission: transcendental-computer allow {SENDER} {kind}"
+            f"{kind} needs an image, named under [{TASK}] in the settings, and your permission: transcendental-computer allow {SENDER} {kind}"
         )
     name = f"{time.strftime('%Y-%m-%d_%H%M%S')}-{kind}"
     order, answer = sender.folder / ORDERS / name, sender.folder / RESULTS / name

@@ -164,8 +164,7 @@ def write(path, text):
     draft.unlink(missing_ok=True)
     number = os.open(draft, WRITE, 0o600)
     with os.fdopen(number, "wb") as file:
-        if os.geteuid() == 0:
-            os.fchown(number, state.st_uid, state.st_gid)
+        os.fchown(number, -1 if os.geteuid() else state.st_uid, state.st_gid)
         os.fchmod(number, state.st_mode & 0o777)
         file.write(text.encode("utf-8"))
         file.flush()

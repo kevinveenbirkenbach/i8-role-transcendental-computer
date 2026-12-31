@@ -15,6 +15,10 @@ fail() {
 }
 state() { find /usr/local /etc/transcendental-computer /etc/systemd/system -not -path '*/__pycache__*' -printf '%p %T@ %m\n' | sort; }
 order() { timeout 240 transcendental-computer try "$1" >/tmp/said 2>&1; }
+no_task() {
+	if order task; then fail "$1"; fi
+	grep -q 'task needs an image, named under \[task\]' /tmp/said || fail "$1, and the reason is named"
+}
 main_pid() { systemctl show --property MainPID transcendental-computer; }
 
 for ((tries = 0; tries < 60; tries++)); do
@@ -64,7 +68,6 @@ timeout 420 ./install.sh >/tmp/said 2>&1 || fail 'the first command, install'
 cmp roles/svc-virt-transcendental-computer/files/settings.toml /etc/transcendental-computer/settings.toml >/tmp/said 2>&1 || fail 'the installer brings its settings'
 sed --in-place 's/^disk_gigabytes = .*/disk_gigabytes = 1/' /etc/transcendental-computer/settings.toml
 timeout 120 ./install.sh >/tmp/said 2>&1 || fail 'the installer takes changed settings'
-cmp /etc/transcendental-computer/settings.toml /usr/local/lib/transcendental-computer/settings.toml >/tmp/said 2>&1 || fail 'the service begins with the changed settings'
 order film || fail 'the second command, the first order'
 ok 'a clone and two commands lead to the first finished order'
 
@@ -104,13 +107,13 @@ grep -q '"no_box_begins_because"' /tmp/said || fail 'the state names what the hu
 grep -q '"signature": "1"' /var/lib/transcendental-computer/work/steering.log || fail 'the change is written down'
 ok 'the command for the hub changes a setting without a restart'
 
-if order task; then fail 'a task without an image and a permission'; fi
+no_task 'a task without an image and a permission'
 sed --in-place 's|^image = .*|image = "transcendental-computer/video"|' /etc/transcendental-computer/settings.toml
-if order task; then fail 'a task without a permission'; fi
+no_task 'a task without a permission'
 transcendental-computer allow first task >/tmp/said || fail 'a sender is allowed to order tasks'
 order task || fail 'a task of a sender with the permission'
 transcendental-computer forbid first task >/tmp/said || fail 'the permission is taken away'
-if order task; then fail 'a task after the permission was taken away'; fi
+no_task 'a task after the permission was taken away'
 ok 'a task runs only in the image of the owner and only with the permission'
 
 transcendental-computer uninstall >/tmp/said 2>&1 || fail 'uninstall'

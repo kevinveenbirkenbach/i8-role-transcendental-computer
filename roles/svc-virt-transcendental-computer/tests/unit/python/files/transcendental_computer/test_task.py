@@ -6,12 +6,13 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, main, mock
 
 from transcendental_computer import cli, installer
-from transcendental_computer.machine import box
+from transcendental_computer.machine import box, maker
 from transcendental_computer.orders.kind import (
     KindError,
     Refused,
@@ -131,6 +132,24 @@ class TestTakenAway(SideCase):
         self.assertEqual(self.status(one, "one")["state"], "failed")
         self.assertEqual(self.status(two, "two")["state"], "done")
 
+    def test_no_box_begins_when_the_permission_goes_while_the_order_is_copied(self):
+        self.settings = dataclasses.replace(self.settings, task_image=IMAGE)
+        self.start()
+        agent, true_take = self.sender("agent"), maker.take
+        self.senders[0] = allowed(agent, "task")
+        self.put(agent, "one", TASK)
+
+        def take(*words):
+            self.senders[0] = agent
+            self.station.look()
+            true_take(*words)
+
+        self.patch(maker, "take", take)
+        self.work()
+        self.assertEqual(self.boxes, [])
+        self.assertEqual(self.status(agent, "one")["state"], "failed")
+        self.assertEqual(self.status(agent, "one")["sentence"], NOT_ALLOWED)
+
 
 class TestCommand(TestCase):
     def setUp(self):
@@ -176,6 +195,24 @@ class TestCommand(TestCase):
         self.run_command("allow", "agent", "task")
         self.senders.remove("agent")
         self.add("agent")
+        self.assertEqual(self.rights()["agent"], ())
+
+    def test_a_permission_taken_away_while_the_sender_is_added_anew_stays_away(self):
+        self.run_command("allow", "agent", "task")
+        true_keep = self.senders.keep
+        forbid = threading.Thread(
+            target=self.senders.permit, args=("agent", "task", False)
+        )
+
+        def keep(_senders, sender):
+            if not forbid.ident:
+                forbid.start()
+                forbid.join(0.3)
+            true_keep(sender)
+
+        with mock.patch.object(Senders, "keep", keep):
+            self.add("agent")
+            forbid.join(10)
         self.assertEqual(self.rights()["agent"], ())
 
     def test_nothing_else_can_be_allowed_and_nobody_unknown(self):
