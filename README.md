@@ -4,12 +4,14 @@ A small computer, such as a Raspberry Pi, hands heavy work to your big computer 
 
 ```mermaid
 flowchart LR
-    A["🍓 Small computer<br>puts an order into its folder"] -- "SSH or Nextcloud" --> B["💻 Big computer<br>takes one order after the other"]
+    A["🍓 Small computer<br>puts an order into its folder"] -- "SSH or Nextcloud" --> B["💻 Big computer<br>works on as many orders as it has room for"]
     B --> C["📦 Locked box<br>makes the film or the video"]
     C --> D["🎬 The result lies<br>in the folder of the small computer"]
 ```
 
-It can do two kinds of work today: make a **film** out of a drawn page, and convert or cut a **video**. It uses an NVIDIA graphics card when there is one, and the processor when there is none.
+Long films are made in pieces, several at the same time, as long as you leave the computer enough room.
+
+It does two kinds of work for every sender: make a **film** out of a drawn page, and convert or cut a **video**. It uses an NVIDIA graphics card when there is one, and the processor when there is none. A sender you trust, for example an agent, may also run a **task**, a command of its own without any network. This is off until you [allow it](docs/kinds.md#a-kind-that-asks-the-owner).
 
 ## Install
 
@@ -43,6 +45,7 @@ After a few seconds it says where your first film lies.
 | write an order of your own | [Orders](docs/orders.md) |
 | know what is safe and who can read what | [Safety](docs/safety.md) |
 | change limits, or let a server work all the time | [Settings](docs/settings.md) |
+| see and change from a hub what it does | [Steering](docs/steering.md) |
 | add a new kind of work | [Kinds of work](docs/kinds.md) |
 | install it with Infinito.Nexus | [The role](roles/svc-virt-transcendental-computer/README.md) |
 | change the program and test it | [Development](docs/development.md) |

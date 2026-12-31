@@ -255,6 +255,21 @@ def sync(path):
         os.close(number)
 
 
+def put_down(path, text):
+    """
+    Args:
+        path: of a file of this program. It holds either the old or the new text as a whole, also after a power cut.
+        text: the new one.
+    """
+    draft = path.with_name(f"{path.name}.draft")
+    with draft.open("w", encoding="utf-8") as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+    draft.replace(path)
+    sync(path.parent)
+
+
 def settle(folder):
     """
     Args:

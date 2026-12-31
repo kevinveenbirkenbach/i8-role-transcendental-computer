@@ -1,3 +1,4 @@
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,13 +19,20 @@ NUMBERS = {
     ),
     "order": ("files", "gigabytes"),
     "sender": ("orders", "files", "gigabytes", "connections"),
+    "boxes": ("at_once", "cores", "order_cores", "settle_seconds"),
 }
+REST, TASK = "rest", "task"
+IMAGE = re.compile(r"[a-z0-9][A-Za-z0-9._:/@-]{0,254}")
+HOURS = ("from_hour", "until_hour")
 CHECKS = (
     "memory_percent",
     "disk_gigabytes",
     "degrees",
     "card_percent",
     "card_megabytes",
+    "free_cores",
+    "swap_percent",
+    "card_percent_beside",
 )
 
 
@@ -50,6 +58,14 @@ class Settings:
     sender_files: int
     sender_bytes: int
     sender_connections: int
+    at_once: int
+    cores: int
+    order_cores: int
+    settle_seconds: int
+    pause: bool
+    from_hour: int
+    until_hour: int
+    task_image: str
     checks: dict
 
     @property
@@ -99,6 +115,40 @@ def numbers(table, names, where):
     return found
 
 
+def rest_of(table):
+    """
+    Args:
+        table: says whether all work stands still, and between which hours no box begins.
+
+    Returns:
+        The same, checked.
+    """
+    if table.keys() != {"pause", *HOURS}:
+        raise SettingsError(f"[{REST}] must hold pause, {' and '.join(HOURS)}")
+    if type(table["pause"]) is not bool:
+        raise SettingsError(f"{REST}.pause must be true or false")
+    for name in HOURS:
+        if type(table[name]) is not int or not 0 <= table[name] <= 23:
+            raise SettingsError(f"{REST}.{name} must be an hour from 0 to 23")
+    return table
+
+
+def image_of(table):
+    """
+    Args:
+        table: names the image in which commands of a sender run.
+
+    Returns:
+        The image, or nothing: then no sender can order one.
+    """
+    image = table.get("image")
+    if table.keys() != {"image"} or not isinstance(image, str):
+        raise SettingsError(f"[{TASK}] must hold image, a name in quotes")
+    if image and not IMAGE.fullmatch(image):
+        raise SettingsError(f"{TASK}.image must be the name of an image, or empty")
+    return image
+
+
 def table_of(paper, name):
     table = paper.get(name)
     if not isinstance(table, dict):
@@ -116,8 +166,24 @@ def load(home):
     """
     path = home / FILE
     try:
-        paper = tomllib.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
     except (OSError, ValueError) as error:
+        raise SettingsError(f"{path} cannot be read: {error}") from error
+    return parse(text, path)
+
+
+def parse(text, path):
+    """
+    Args:
+        text: of the settings.
+        path: of their file, for the sentence of a fault.
+
+    Returns:
+        The settings, every one checked.
+    """
+    try:
+        paper = tomllib.loads(text)
+    except ValueError as error:
         raise SettingsError(f"{path} cannot be read: {error}") from error
     folder, mode = paper.get("folder"), paper.get("mode")
     if not isinstance(folder, str) or not folder.startswith("/"):
@@ -128,7 +194,7 @@ def load(home):
         )
     if mode not in MODES:
         raise SettingsError(f"mode must be one of {', '.join(MODES)}")
-    known = {"folder", "mode", "order", "sender", *MODES, *NUMBERS[""]}
+    known = {"folder", "mode", REST, TASK, *MODES, *NUMBERS, *NUMBERS[""]} - {""}
     if unknown := sorted(paper.keys() - known):
         raise SettingsError(f"unknown setting: {unknown[0]}")
     top = numbers(paper, NUMBERS[""], "")
@@ -136,6 +202,7 @@ def load(home):
         raise SettingsError("go_on_degrees must be below stop_degrees")
     order = numbers(table_of(paper, "order"), NUMBERS["order"], "order.")
     sender = numbers(table_of(paper, "sender"), NUMBERS["sender"], "sender.")
+    boxes = numbers(table_of(paper, "boxes"), NUMBERS["boxes"], "boxes.")
     limits = table_of(paper, mode)
     if unknown := sorted(limits.keys() - set(CHECKS)):
         raise SettingsError(f"unknown setting: {mode}.{unknown[0]}")
@@ -156,5 +223,8 @@ def load(home):
         sender_files=sender["files"],
         sender_bytes=sender["gigabytes"] * GIGABYTE,
         sender_connections=sender["connections"],
+        **boxes,
+        **rest_of(table_of(paper, REST)),
+        task_image=image_of(table_of(paper, TASK)),
         checks=numbers(limits, limits, f"{mode}."),
     )

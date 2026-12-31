@@ -4,7 +4,7 @@ import re
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from transcendental_computer.orders.order import NAME as ORDER_NAME
@@ -31,6 +31,7 @@ class Sender:
     name: str
     folder: Path
     account: str
+    kinds: tuple = ()
 
 
 class Senders:
@@ -43,10 +44,15 @@ class Senders:
         self.list, self.keys, self.settings = home / "senders", home / "keys", settings
 
     def all(self):
+        """Returns: all senders of this moment. One may be removed while they are read."""
         found = []
         for path in sorted(self.list.glob("*.json")):
-            paper = json.loads(path.read_text(encoding="utf-8"))
-            found.append(Sender(path.stem, Path(paper["folder"]), paper["account"]))
+            try:
+                paper = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            folder, kinds = Path(paper["folder"]), tuple(paper.get("kinds", ()))
+            found.append(Sender(path.stem, folder, paper["account"], kinds))
         return found
 
     def one(self, name):
@@ -88,6 +94,8 @@ class Senders:
             if folder
             else Sender(name, self.settings.senders / name, ACCOUNT + name)
         )
+        if there:
+            sender = replace(sender, kinds=there.kinds)
         if there and there != sender:
             raise SenderError(
                 f"{name} is there already and brings orders another way; remove {name} first"
@@ -101,12 +109,30 @@ class Senders:
             self.lock(sender)
         self.list.mkdir(parents=True, exist_ok=True)
         self.list.chmod(0o755)
+        self.keep(sender)
+        return sender
+
+    def keep(self, sender):
         paper = {"folder": str(sender.folder), "account": sender.account}
-        draft = self.list / f"{name}.draft"
+        paper |= {"kinds": list(sender.kinds)} if sender.kinds else {}
+        draft = self.list / f"{sender.name}.draft"
         draft.write_text(json.dumps(paper, indent=2) + "\n", encoding="utf-8")
         draft.chmod(0o644)
-        draft.replace(self.list / f"{name}.json")
-        return sender
+        draft.replace(self.list / f"{sender.name}.json")
+
+    def permit(self, name, kind, allowed):
+        """
+        Args:
+            name: of a sender.
+            kind: that asks the owner.
+            allowed: whether the sender may order it from now on.
+        """
+        sender = self.one(name)
+        if not sender:
+            raise SenderError(f"there is no sender {name}")
+        others = set(sender.kinds) - {kind}
+        kinds = tuple(sorted(others | ({kind} if allowed else set())))
+        self.keep(replace(sender, kinds=kinds))
 
     def by_folder(self, name, folder):
         path = Path(folder)

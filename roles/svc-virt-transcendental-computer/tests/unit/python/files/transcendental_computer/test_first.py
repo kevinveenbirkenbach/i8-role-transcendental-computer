@@ -1,3 +1,4 @@
+import dataclasses
 import io
 from contextlib import redirect_stdout
 from unittest import main, mock
@@ -28,7 +29,11 @@ class TestFirst(StationCase):
         return code, said.getvalue()
 
     def test_every_kind_has_an_example_that_can_be_ordered(self):
+        self.settings = dataclasses.replace(self.settings, task_image="agents")
+        self.start()
         for kind in self.kinds:
+            if self.kinds[kind].asks_owner:
+                Senders(self.home / "etc", self.settings).permit("first", kind, True)
             with self.subTest(kind):
                 code, said = self.order(kind)
                 self.assertFalse(code, said)
@@ -44,7 +49,10 @@ class TestFirst(StationCase):
 
     def test_an_unknown_kind_is_refused_with_the_known_ones(self):
         for kind in ("dance", "../kinds/film"):
-            with self.subTest(kind), self.assertRaisesRegex(SenderError, "film, video"):
+            with (
+                self.subTest(kind),
+                self.assertRaisesRegex(SenderError, ", ".join(sorted(self.kinds))),
+            ):
                 self.order(kind)
 
 

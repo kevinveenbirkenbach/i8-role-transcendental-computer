@@ -170,7 +170,7 @@ class TestOrder(StationCase):
         self.during = lambda words: (
             (folder / "CANCEL").touch() if words[0] == "make" else None
         )
-        self.station.pulse = lambda: self.station.look() or self.station.cancelled
+        self.look_all_the_time()
         self.work()
         self.assertEqual(self.status(self.pi, "one")["state"], "cancelled")
         self.assertNotIn("DONE", self.names(self.pi, "one"))
@@ -342,8 +342,8 @@ class TestOrder(StationCase):
     def test_the_status_is_not_written_while_a_result_is_handed_over(self):
         self.put(self.pi, "one")
         shares = iter(range(100))
-        self.station.maker.percent = lambda: next(shares)
-        self.station.pulse = lambda: self.station.look() or self.station.cancelled
+        self.station.percent = lambda _: next(shares)
+        self.look_all_the_time()
         self.work()
         self.assertEqual(self.status(self.pi, "one")["state"], "done")
 
@@ -361,7 +361,7 @@ class TestOrder(StationCase):
 
     def test_all_pieces_together_have_one_limit(self):
         def grow(_words):
-            self.station.maker.parcel.size += 2 * 10**9
+            self.parcel.size += 2 * 10**9
 
         self.put(self.pi, "one")
         self.kinds["film"].limits["output_gigabytes"] = 3

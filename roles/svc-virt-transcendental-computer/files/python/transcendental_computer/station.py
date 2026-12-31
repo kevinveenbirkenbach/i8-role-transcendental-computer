@@ -1,29 +1,27 @@
 import time
-from datetime import UTC, datetime
+from functools import partial
 
-from transcendental_computer.machine.box import ComputerFault, OrderFailed
-from transcendental_computer.machine.maker import Busy, Maker, MakeRoom
+from transcendental_computer.machine.box import ComputerFault, OrderFailed, clear
+from transcendental_computer.machine.maker import Maker
+from transcendental_computer.machine.work import Work
+from transcendental_computer.machine.works import Works
 from transcendental_computer.orders import note as state
-from transcendental_computer.orders.answers import Answer, Answers, never, say
-from transcendental_computer.orders.kind import Refused, offer
+from transcendental_computer.orders.answers import Answer, Answers, say
+from transcendental_computer.orders.entrance import CANCELLED, Entrance
+from transcendental_computer.orders.kind import Refused
 from transcendental_computer.orders.line import line
-from transcendental_computer.orders.note import Note
-from transcendental_computer.orders.order import (
-    CANCEL,
-    READY,
-    Cancelled,
-    Incomplete,
-    listing,
-)
-from transcendental_computer.orders.result import ended
+from transcendental_computer.orders.order import Cancelled, Incomplete
+from transcendental_computer.orders.queue import Queue
 from transcendental_computer.orders.room import Room
-from transcendental_computer.orders.safe import Folder
-from transcendental_computer.senders import KINDS, ORDERS, RESULTS, is_order
+from transcendental_computer.steering.state import View
 
-NOTICE = "notice.json"
-CANCELLED = "the sender cancelled the order"
+BY_OWNER = "the owner of the big computer cancelled the order"
+HELD = "the owner of the big computer lets this order wait"
+SLEEPS = "the pause is over, it goes on as soon as there is room beside the others"
+NOT_ALLOWED = "the owner of the big computer does not allow this kind of work any more"
 NO_ROOM = "the disk of the big computer was full for too long, and of all waiting orders this one took most of it"
-FULL = "the results of this sender are too large together, it goes on when old ones are deleted"
+WAIT = 0.5
+FAULTS = (OSError, ValueError, ComputerFault)
 
 
 class Station:
@@ -35,45 +33,114 @@ class Station:
             kinds: all kinds of work, by name.
             book: the notes about all orders.
         """
-        self.computer, self.settings = computer, computer.settings
-        self.senders, self.book, self.offer = senders, book, offer(kinds, self.settings)
-        self.answers = Answers(self.settings, book)
-        self.maker, self.room = Maker(computer, kinds, book, self), Room(computer)
-        self.running, self.cancelled, self.busy = None, False, ""
-        self.next_look, self.troubles, self.handing_over = 0, {}, False
+        self.computer = computer
+        self.senders, self.book = senders, book
+        self.answers, self.works = Answers(computer, book), Works(computer)
+        self.view, self.room = View(computer, self.works), Room(computer)
+        self.maker = Maker(computer, kinds, book, self.works)
+        self.entrance = Entrance(self.maker, self.answers)
+        self.queue = Queue(self.maker)
+        self.next_look, self.troubles = 0, {}
 
-    def pulse(self):
-        """Returns: whether the running order was cancelled; looks at all senders when it is time for that."""
+    @property
+    def settings(self):
+        """Returns: the settings of this moment; the owner may change them at any time."""
+        return self.computer.settings
+
+    @property
+    def known(self):
+        """Returns: the senders of the last look, by name."""
+        return self.queue.known
+
+    @property
+    def busy(self):
+        """Returns: why no work at all begins at this moment, or nothing."""
+        return self.queue.busy
+
+    def pulse(self, work):
+        """
+        Args:
+            work: an order whose files are copied at this moment. The boxes and the senders are looked after meanwhile.
+
+        Returns:
+            Whether it was cancelled.
+        """
+        self.tend(0)
+        return work.cancelled
+
+    def tend(self, seconds):
+        """
+        Args:
+            seconds: how long to wait at most until a box says something.
+        """
+        self.works.round(seconds)
         if time.monotonic() >= self.next_look:
             self.look()
-        return self.cancelled
 
     def look(self):
-        senders = {each.name: each for each in self.senders()}
+        self.computer.refresh()
+        senders = self.queue.known = {each.name: each for each in self.senders()}
         for name in self.book.senders() - senders.keys():
             for note in self.book.of(name):
-                self.leave(note)
+                self.entrance.leave(note)
         for sender in senders.values():
-            self.guarded(sender, self.look_at, sender)
-        for place, (name, order) in enumerate(line(self.book, self.running), start=1):
+            self.guarded(sender, self.entrance.look_at, sender)
+        self.keep_to_permissions()
+        self.obey()
+        waiting = []
+        for place, (name, order) in enumerate(line(self.book, self.works.all), start=1):
             note = self.book.notes[name, order]
             more = {"place": place, "sentence": self.why(note, place)}
             self.guarded(senders[name], self.answers.tell, senders[name], note, more)
+            waiting.append((note, place, more["sentence"], self.book.wish(note).pause))
         self.show_running(senders)
+        self.tried(
+            "the state for the hub", self.view.write, waiting, self.queue.blocked
+        )
         self.next_look = time.monotonic() + self.settings.look_seconds
+
+    def keep_to_permissions(self):
+        """Returns: nothing; work ends that its sender may not order any more."""
+        for work in self.works.all.values():
+            sender = self.known.get(work.sender.name)
+            if work.kind and sender:
+                if work.kind.name not in self.maker.kinds_of(sender):
+                    work.fail(OrderFailed(NOT_ALLOWED), card=False)
+
+    def obey(self):
+        """Returns: nothing; from now on what the owner wants of single orders counts."""
+        self.tried("a wish of the owner", self.book.refresh)
+        for key, wish in list(self.book.wishes.items()):
+            note = self.book.notes[key]
+            work = self.works.of(note)
+            if work:
+                work.paused = wish.pause
+            if wish.cancel and work:
+                work.cancel()
+            elif wish.cancel and note.sender in self.known:
+                sender = self.known[note.sender]
+                self.answers.reply(sender, note, state.CANCELLED, BY_OWNER)
 
     def show_running(self, senders):
         """
         Args:
             senders: all of this moment, by name. While a result is handed over its status is left alone.
         """
-        note = self.running
-        told = note and note.state == state.RUNNING and not self.handing_over
-        if told and note.sender in senders:
-            sentence = "the big computer cools down" if self.computer.too_hot() else ""
-            more = {"percent": self.maker.percent(), "sentence": sentence}
-            sender = senders[note.sender]
-            self.guarded(sender, self.answers.tell, sender, note, more)
+        still = self.computer.stands_still()
+        general = f"the big computer stands still: {still}" if still else ""
+        for work in self.works.all.values():
+            note = work.note
+            held = SLEEPS if work.asleep and not work.awake else general
+            work.sentence = HELD if work.paused else held
+            told = note.state == state.RUNNING and not work.handing_over
+            if told and note.sender in senders:
+                more = {"percent": self.percent(work), "sentence": work.sentence}
+                sender = senders[note.sender]
+                self.guarded(sender, self.answers.tell, sender, note, more)
+
+    @staticmethod
+    def percent(work):
+        return int(100 * work.share())
 
     def why(self, note, place):
         """
@@ -84,35 +151,15 @@ class Station:
         Returns:
             Why it waits, as a sentence.
         """
+        if self.book.wish(note).pause:
+            return HELD
         if note.reason:
             return note.reason
         if self.busy:
             return f"the big computer is busy: {self.busy}{note.lost}"
-        before = place - 1 + (self.running is not None)
+        before = place - 1 + len(self.works.all)
         turn = f"orders before this one: {before}" if before else "it is the next one"
         return f"{turn}{note.lost}"
-
-    def others(self):
-        """Returns: whether an order of another sender could begin now."""
-        self.look()
-        return any(
-            name != self.running.sender and self.may_begin(self.book.notes[name, order])
-            for name, order in line(self.book, self.running)
-        )
-
-    def may_begin(self, note):
-        """
-        Args:
-            note: of an order that waits. It rests after a fault, and while its sender fills too much of the disk.
-
-        Returns:
-            Whether it could be worked on now.
-        """
-        others = (each for each in self.book.of(note.sender) if each is not note)
-        full = sum(each.made for each in others) > self.settings.sender_bytes
-        if full or note.reason == FULL:
-            note.reason = FULL if full else ""
-        return not full and note.aside_until <= time.time()
 
     def guarded(self, sender, work, *words):
         """
@@ -121,214 +168,169 @@ class Station:
             work: uses it.
             words: for work.
         """
-        key = (sender.name, work.__name__)
+        self.tried(f"the folder of {sender.name}", work, *words)
+
+    def tried(self, what, work, *words):
+        """
+        Args:
+            what: is used; a fault in it is said once, and the program goes on.
+            work: uses it.
+            words: for work.
+        """
+        key = (what, work.__name__)
         try:
             work(*words)
         except (OSError, ValueError, RecursionError) as error:
             if self.troubles.get(key) != str(error):
-                say(f"the folder of {sender.name} cannot be used: {error}")
+                say(f"{what} cannot be used: {error}")
             self.troubles[key] = str(error)
         else:
             self.troubles.pop(key, None)
 
-    def leave(self, note):
-        """
-        Args:
-            note: of an order that is not there any more, or whose sender was removed.
-        """
-        if note is self.running:
-            self.cancelled = True
-        else:
-            self.answers.forget(note)
-
-    def look_at(self, sender):
-        with (
-            Folder.at(sender.folder) as home,
-            home.below(ORDERS) as orders,
-            home.below(RESULTS) as results,
-        ):
-            self.answers.once((sender.name, KINDS), home, KINDS, self.offer)
-            for note in self.book.of(sender.name):
-                self.look_after(note, orders, results)
-            for name in self.usable(sender, home, orders.names()):
-                if orders.is_folder(name):
-                    with orders.below(name) as order:
-                        self.look_at_order(sender, name, order, results)
-
-    def usable(self, sender, home, names):
-        """
-        Args:
-            sender: whose folder it is; hears about names that are left out.
-            home: the folder, open.
-            names: of everything among the orders.
-
-        Returns:
-            The names that count now: the known ones and as many new ones as there is room for.
-        """
-        known = {note.order for note in self.book.of(sender.name)}
-        fresh = [name for name in names if name not in known]
-        good = [name for name in fresh if is_order(name)]
-        room = max(0, self.settings.sender_orders - len(known))
-        self.warn(sender, home, sorted(set(fresh) - set(good)), good[room:])
-        return sorted(known & set(names)) + good[:room]
-
-    def look_after(self, note, orders, results):
-        """
-        Args:
-            note: of an order that is known; it goes when its day has come or its folder went away.
-            orders: the folder with all orders of the sender, open.
-            results: the folder with all results of the sender, open.
-        """
-        if note.over:
-            self.clear(note, orders, results)
-        elif not orders.is_folder(note.order):
-            self.leave(note)
-            if note is not self.running:
-                results.remove(note.order)
-
-    def warn(self, sender, home, wrong, over):
-        """
-        Args:
-            sender: whose folder it is.
-            home: the folder, open.
-            wrong: names that no order can have.
-            over: names of orders for which there is no room.
-        """
-        notice = {}
-        if wrong:
-            notice["these names have other signs than letters, digits, - and _"] = (
-                wrong[:10]
-            )
-        if over:
-            notice[
-                f"more than {self.settings.sender_orders} orders, these come later"
-            ] = over[:10]
-        if notice or home.has(NOTICE):
-            self.answers.once((sender.name, NOTICE), home, NOTICE, notice)
-
-    def look_at_order(self, sender, name, order, results):
-        """
-        Args:
-            sender: who ordered.
-            name: of the order.
-            order: its folder, open.
-            results: the folder with all results of the sender, open.
-        """
-        note = self.book.notes.get((sender.name, name))
-        if note and note is self.running:
-            self.cancelled = self.cancelled or order.has(CANCEL)
-        elif not (note and note.over) and order.has(READY):
-            self.look_at_waiting(sender, note, (name, order), ended(name, results))
-
-    def look_at_waiting(self, sender, note, named, ending):
-        """
-        Args:
-            sender: who ordered.
-            note: of the order, or nothing when it is seen for the first time.
-            named: the name of the order and its folder, open.
-            ending: how it ended before, as its result says, or nothing.
-        """
-        name, order = named
-        if ending:
-            note = note or Note.new(sender.name, name, time.time(), 0)
-            self.answers.end(note, ending, "")
-            return
-        note = note or self.accept(sender, name, order)
-        if not note.over and order.has(CANCEL):
-            self.answer(sender, note, state.CANCELLED, CANCELLED)
-
-    def accept(self, sender, name, order):
-        """
-        Args:
-            sender: who ordered.
-            name: of an order seen for the first time.
-            order: its folder, open.
-
-        Returns:
-            The new note.
-        """
-        note, reason = Note.new(sender.name, name, time.time(), 0), ""
-        try:
-            found, _ = listing(order, self.settings.order_most, "")
-            note.size = sum(size for size, _ in found.values())
-        except Refused as error:
-            reason = str(error)
-        except Incomplete as error:
-            note.reason = f"the order is not complete: {error}"
-        size = note.size + sum(each.size for each in self.book.of(sender.name))
-        if size > self.settings.sender_bytes:
-            reason = f"all orders together are larger than {self.settings.sender_bytes / 10**9:g} GB, delete old ones"
-        self.book.keep(note)
-        if reason:
-            self.answer(sender, note, state.FAILED, reason)
-        return note
-
-    def clear(self, note, orders, results):
-        """
-        Args:
-            note: of an order that is over; on its day it is deleted with its result.
-            orders: the folder with all orders of the sender, open.
-            results: the folder with all results of the sender, open.
-        """
-        if datetime.now(UTC).date().isoformat() < note.delete_on:
-            return
-        orders.remove(note.order)
-        results.remove(note.order)
-        self.answers.forget(note)
-        say(f"{note.sender}/{note.order} is deleted")
-
     def turn(self):
-        """Returns: whether an order got its turn."""
-        self.look()
-        senders = {each.name: each for each in self.senders()}
-        waiting = [self.book.notes[key] for key in line(self.book, self.running)]
-        waiting = [note for note in waiting if note.sender in senders]
-        ready = [note for note in waiting if self.may_begin(note)]
-        if self.end_blocker(senders, waiting, ready):
-            return True
-        for note in ready:
-            self.busy = self.computer.wait()
-            if self.busy:
-                return False
-            self.attempt(senders[note.sender], note)
-            return True
-        self.busy = ""
-        return False
-
-    def end_blocker(self, senders, waiting, ready):
         """
-        Args:
-            senders: by name.
-            waiting: notes of all orders in the line.
-            ready: those of them that could begin now.
-
         Returns:
-            Whether an order ended because it kept the others from the disk.
+            Whether an order got its turn. Boxes that still work go on in the next turn; after a fault that nobody caught none is left, because nobody would look after them.
         """
+        try:
+            return self.go_on()
+        except (SystemExit, *FAULTS):
+            self.stop()
+            raise
+
+    def go_on(self):
+        """
+        Returns:
+            Whether an order ended or went back into the line; without one it goes on until no box works any more.
+        """
+        self.look()
+        while True:
+            if all(work.paused for work in self.works.all.values()):
+                if self.end_blocker():
+                    return True
+            self.fill()
+            if self.conclude():
+                return True
+            if not self.works.all:
+                return False
+            self.await_boxes()
+            if self.conclude():
+                return True
+
+    def await_boxes(self):
+        """
+        Returns:
+            Nothing; what ended boxes made is taken over. After that the senders are looked at, so that the free place goes to whoever is next now.
+        """
+        self.tend(0 if any(run.over for run in self.works.runs) else WAIT)
+        if any(run.over for run in self.works.runs):
+            for work in self.works.all.values():
+                self.maker.collect(work)
+            self.look()
+
+    def end_blocker(self):
+        """Returns: whether an order ended because it kept the others from the disk."""
+        waiting = [self.book.notes[key] for key in line(self.book, self.works.all)]
+        waiting = [note for note in waiting if note.sender in self.known]
+        ready = [
+            note
+            for note in waiting
+            if self.queue.may_begin(note) and not self.book.wish(note).pause
+        ]
         for note in self.room.blockers(waiting, ready):
-            self.answer(senders[note.sender], note, state.FAILED, NO_ROOM)
+            self.answers.reply(self.known[note.sender], note, state.FAILED, NO_ROOM)
             if note.over:
                 return True
         return False
 
-    def attempt(self, sender, note):
+    def fill(self):
+        """Returns: nothing; boxes begin as long as an order has work for one and the computer has room."""
+        while note := self.queue.next():
+            self.start(note)
+        for work in list(self.works.all.values()):
+            if not (work.runs or work.ending or work.done):
+                self.pause(work.note)
+                self.works.close(work)
+
+    def start(self, note):
         """
         Args:
-            sender: who ordered.
-            note: of the order that has its turn. Should this program die now, others get their turn first.
+            note: of the order that gets one more box. Should this program die now, others get their turn first. While its files were copied the others went on, so the room for its first box is looked at once more.
         """
-        self.running, self.cancelled, self.handing_over = note, False, False
+        work = self.works.of(note)
+        try:
+            if not work:
+                work = Work(self.known[note.sender], note, self.book.home(note))
+                self.works.open(work)
+                self.open(work)
+                if self.works.awake and not self.queue.has_room(note):
+                    return
+            if not work.ending:
+                self.begin(work)
+        except (
+            Refused,
+            OrderFailed,
+            Cancelled,
+            Incomplete,
+            ComputerFault,
+            OSError,
+        ) as error:
+            work.fail(error, card=False)
+
+    def open(self, work):
+        """
+        Args:
+            work: an order that gets its turn.
+        """
+        note = work.note
         note.aside_until = time.time() + self.settings.fault_seconds
         self.book.keep(note)
+        kind, paper = self.maker.fetch(work, partial(self.pulse, work))
+        note.state, note.reason, note.started = state.RUNNING, "", time.time()
+        note.kind = kind.name
+        note.gap, note.gap_since = "", 0
+        self.book.keep(note)
+        self.maker.prepare(work, kind, paper)
+        self.answers.tell(work.sender, note, {"percent": self.percent(work)})
+
+    def begin(self, work):
+        """
+        Args:
+            work: an order that gets one more box.
+        """
+        if not self.works.runs:
+            clear()
+        self.maker.begin(work)
+        self.computer.begun()
+
+    def conclude(self):
+        """Returns: whether an order ended or went back into the line."""
+        over = [
+            work
+            for work in self.works.all.values()
+            if not work.runs and (work.ending or work.done)
+        ]
+        for work in over:
+            try:
+                self.settle(work)
+            finally:
+                self.works.close(work)
+        return bool(over)
+
+    def settle(self, work):
+        """
+        Args:
+            work: an order without a box that works; it gets its answer, or it waits again.
+        """
+        sender, note = work.sender, work.note
         try:
-            self.serve(sender, note)
+            if work.ending:
+                raise work.ending
+            self.hand_over(work)
         except (Refused, OrderFailed) as error:
-            self.answer(sender, note, state.FAILED, str(error))
+            self.answers.reply(sender, note, state.FAILED, str(error))
         except Cancelled:
             self.cancel(sender, note)
-        except (Busy, MakeRoom) as error:
-            self.busy = str(error)
-            self.pause(note)
         except Incomplete as error:
             self.wait_for_files(sender, note, str(error))
         except (ComputerFault, OSError) as error:
@@ -340,37 +342,44 @@ class Station:
                 f"the big computer has a fault and tries again later{note.lost}",
             )
             self.book.keep(note)
-        except SystemExit:
-            self.pause(note)
-            raise
-        finally:
-            self.running = None
 
-    def serve(self, sender, note):
-        kind, paper = self.maker.fetch(sender, note)
-        note.state, note.reason, note.started = state.RUNNING, "", time.time()
-        note.gap, note.gap_since = "", 0
-        self.book.keep(note)
-        self.answers.tell(sender, note, {"percent": 0})
-        report, files = self.maker.make(note, kind, paper)
-        answer, self.handing_over = Answer(state.DONE, "", report, files), True
-        self.answers.give(sender, note, answer, self.pulse)
+    def hand_over(self, work):
+        """
+        Args:
+            work: an order that is done.
+        """
+        work.handing_over = True
+        answer = Answer(state.DONE, "", *self.maker.report(work))
+        pulse = partial(self.pulse, work)
+        self.answers.give(work.sender, work.note, answer, pulse)
 
-    def answer(self, sender, note, ending, sentence):
-        try:
-            self.answers.give(sender, note, Answer(ending, sentence, {}, []), never)
-        except OSError as error:
-            say(f"{note.sender}/{note.order} gets its answer later: {error}")
-            note.state = state.WAITING
-            self.book.keep(note)
+    def stop(self):
+        """Returns: nothing; all boxes end now, what is finished stays, and every order waits again."""
+        self.works.halt()
+        begun = list(self.works.all.values())
+        for work in begun:
+            self.maker.collect(work)
+            self.works.close(work)
+        notes = [work.note for work in begun]
+        for note in self.book.notes.values():
+            if note.state == state.RUNNING or note in notes and not note.over:
+                note.land()
+                self.pause(note)
 
     def pause(self, note):
         note.state, note.reason, note.aside_until = state.WAITING, "", 0
         self.book.keep(note)
 
     def cancel(self, sender, note):
+        """
+        Args:
+            sender: who ordered. Without this sender nobody is left who could get an answer.
+            note: of the order.
+        """
         if any(each.name == sender.name for each in self.senders()):
-            self.answer(sender, note, state.CANCELLED, CANCELLED)
+            owner = self.book.wish(note).cancel
+            sentence = BY_OWNER if owner else CANCELLED
+            self.answers.reply(sender, note, state.CANCELLED, sentence)
         else:
             self.answers.forget(note)
 
@@ -383,9 +392,8 @@ class Station:
         """
         note.gap_since = note.gap_since or time.time()
         if time.time() - note.gap_since > self.settings.incomplete_seconds:
-            self.answer(
-                sender, note, state.FAILED, f"the order never got complete: {gap}"
-            )
+            sentence = f"the order never got complete: {gap}"
+            self.answers.reply(sender, note, state.FAILED, sentence)
             return
         note.state, note.gap, note.reason = (
             state.WAITING,

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 
 from transcendental_computer import first
+from transcendental_computer.installer import with_own_image
 from transcendental_computer.machine.box import NAME
 from transcendental_computer.orders.kind import read_all
 from transcendental_computer.orders.note import Book
@@ -36,7 +37,7 @@ class BoxCase(TestCase):
     @classmethod
     def setUpClass(cls):
         cls.known = read_all(cls.kinds)
-        for kind in cls.known.values():
+        for kind in with_own_image(cls.kinds):
             subprocess.run(
                 [
                     "docker",
@@ -59,6 +60,7 @@ class BoxCase(TestCase):
         )
         self.settings.work.mkdir(parents=True)
         self.sender, self.card, self.hot = Sender("pi", home / "pi", ""), False, False
+        self.places, self.cores = 1, 8
         for each in (ORDERS, RESULTS):
             (self.sender.folder / each).mkdir(parents=True)
         self.start()
@@ -68,9 +70,14 @@ class BoxCase(TestCase):
         computer = SimpleNamespace(
             settings=self.settings,
             wait=str,
+            beside=lambda many, _: "" if many < self.places else "all places are taken",
+            begun=lambda: None,
+            cores=lambda: self.cores,
             disk_missing=int,
             has_card=lambda: self.card,
-            too_hot=lambda: self.hot,
+            stands_still=lambda: "too hot" if self.hot else "",
+            refresh=lambda: None,
+            use=lambda card: {"graphics_card": card},
         )
         self.station = Station(computer, lambda: [self.sender], self.known, book)
 

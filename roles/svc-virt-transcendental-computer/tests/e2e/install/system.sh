@@ -45,6 +45,10 @@ if [[ "$2" == role ]]; then
 	grep -q 'changed=0 ' /tmp/said || fail 'the second run of the role changes nothing'
 	id tc-pi >/dev/null || fail 'the sender of the role'
 	ok 'the role gives the same service, its second run changes nothing'
+	transcendental-computer steer set boxes.at_once 1 >/tmp/said || fail 'a setting is changed by the command'
+	timeout 120 ansible-playbook /source/roles/svc-virt-transcendental-computer/tests/e2e/install/play.yml >/tmp/said 2>&1 || fail 'the tasks of the role after a change'
+	grep -qx 'at_once = 1' /etc/transcendental-computer/settings.toml || fail 'the role keeps what the command changed'
+	ok 'the role keeps what the command changed'
 	exit 0
 fi
 
@@ -87,6 +91,27 @@ timeout 420 transcendental-computer renew >/tmp/said 2>&1 || fail 'renew'
 [[ "$(docker images --quiet transcendental-computer/video)" != "$old" ]] || fail 'the images are new'
 [[ "$(docker images --all --quiet | wc -l)" -eq "$many" ]] || fail 'the old images are gone'
 ok 'renew makes new images and leaves no old one'
+
+pid="$(main_pid)"
+transcendental-computer steer set boxes.at_once 1 --by hub --signature 1 >/tmp/said || fail 'a setting is changed by the command'
+if transcendental-computer steer set stop_degrees 98 >/tmp/said; then fail 'a heat limit above the shipped one is refused'; fi
+if runuser -u nobody -- transcendental-computer steer set boxes.at_once 2 >/tmp/said 2>&1; then fail 'a user without the right changes nothing'; fi
+grep -qx 'at_once = 1' /etc/transcendental-computer/settings.toml || fail 'the settings after a refusal'
+order film || fail 'an order after the change'
+transcendental-computer steer state >/tmp/said || fail 'the state for the hub'
+grep -q '"no_box_begins_because"' /tmp/said || fail 'the state names what the hub shows'
+[[ "$(main_pid)" == "$pid" ]] || fail 'a change needs no restart'
+grep -q '"signature": "1"' /var/lib/transcendental-computer/work/steering.log || fail 'the change is written down'
+ok 'the command for the hub changes a setting without a restart'
+
+if order task; then fail 'a task without an image and a permission'; fi
+sed --in-place 's|^image = .*|image = "transcendental-computer/video"|' /etc/transcendental-computer/settings.toml
+if order task; then fail 'a task without a permission'; fi
+transcendental-computer allow first task >/tmp/said || fail 'a sender is allowed to order tasks'
+order task || fail 'a task of a sender with the permission'
+transcendental-computer forbid first task >/tmp/said || fail 'the permission is taken away'
+if order task; then fail 'a task after the permission was taken away'; fi
+ok 'a task runs only in the image of the owner and only with the permission'
 
 transcendental-computer uninstall >/tmp/said 2>&1 || fail 'uninstall'
 grep -q /var/lib/transcendental-computer/senders/first /tmp/said || fail 'the place of the results is named'

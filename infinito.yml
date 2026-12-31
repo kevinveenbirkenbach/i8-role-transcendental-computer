@@ -1,5 +1,5 @@
 ---
 core:
   repository: "https://github.com/infinito-nexus/core"
-  version: "v17.0.0"
-  commit: "e36fd72a1d83a77a565077525e82ce454fdeb849"
+  version: "v18.0.0"
+  commit: "a5de3b5646b27c88dea71666b0109cfe00cee1ad"

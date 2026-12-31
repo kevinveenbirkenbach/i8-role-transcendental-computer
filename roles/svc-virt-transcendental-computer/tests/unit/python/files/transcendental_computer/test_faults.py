@@ -1,15 +1,23 @@
+import contextlib
 import dataclasses
 import errno
 import os
 import stat
-from contextlib import nullcontext
 from functools import partial
 from itertools import count
 from unittest import main, mock
 
 from transcendental_computer.machine import maker
-from transcendental_computer.machine.box import ComputerFault, Interrupted, OutOfTime
-from transcendental_computer.orders import safe
+from transcendental_computer.machine.box import (
+    BadOutput,
+    ComputerFault,
+    Interrupted,
+    Killed,
+    OrderFailed,
+    OutOfTime,
+)
+from transcendental_computer.orders import safe, wish
+from transcendental_computer.orders.note import Book
 from transcendental_computer.senders import ORDERS
 
 from ._case import MINUTE, StationCase
@@ -119,6 +127,104 @@ class TestFaults(StationCase):
         self.work()
         self.assertEqual(self.state("one"), "done")
 
+    def test_an_answer_that_cannot_be_given_now_is_given_later(self):
+        self.put(self.pi, "one")
+        self.box = mock.Mock(side_effect=OrderFailed("the page is broken"))
+        true_give = self.station.answers.give
+        faults = [OSError(errno.EIO, "Input/output error")]
+
+        def give(*words):
+            if faults:
+                raise faults.pop()
+            true_give(*words)
+
+        self.patch(self.station.answers, "give", give)
+        self.turns(1)
+        self.station.look()
+        self.assertEqual(self.state("one"), "waiting")
+        self.rest()
+        self.work()
+        self.assertEqual(self.state("one"), "failed")
+
+    def left_behind(self):
+        return [
+            path.name
+            for path in self.settings.work.rglob("*")
+            if "draft" in str(path.relative_to(self.settings.work)) and path.is_file()
+        ]
+
+    def test_a_box_that_was_interrupted_leaves_nothing_on_the_disk(self):
+        self.put(self.pi, "one")
+        seen = []
+
+        def box(_box, _task, parcel, _ready):
+            with contextlib.suppress(BadOutput):
+                parcel.feed(b"piece.h264 9\nhalf")
+            parcel.close()
+            seen.extend(self.left_behind())
+            raise Interrupted("docker was restarted")
+
+        self.box = box
+        self.turns(1)
+        self.assertEqual(seen, ["piece.h264"])
+        self.assertEqual(self.left_behind(), [])
+
+    def test_a_copy_that_breaks_off_leaves_nothing_on_the_disk(self):
+        self.put(self.pi, "one")
+        seen = []
+
+        def take(_order, _found, draft, _pulse):
+            (draft / "half").write_bytes(b"half")
+            seen.extend(self.left_behind())
+            raise OSError(28, "No space left on device")
+
+        self.patch(maker, "take", take)
+        self.turns(1)
+        self.assertEqual(seen, ["half"])
+        self.assertEqual(self.left_behind(), [])
+
+    def test_the_start_clears_what_a_crash_left_behind(self):
+        self.put(self.pi, "one")
+        self.station.look()
+        for place in ("draft", "drafts/000000000"):
+            folder = self.settings.work / "pi/one" / place
+            folder.mkdir(parents=True)
+            (folder / "half").write_bytes(b"half")
+        self.assertEqual(len(self.left_behind()), 2)
+        Book(self.settings.work, resume=False)
+        self.assertEqual(len(self.left_behind()), 2)
+        self.start()
+        self.assertEqual(self.left_behind(), [])
+        self.work()
+        self.assertEqual(self.state("one"), "done")
+
+    def test_a_film_that_is_ended_from_outside_is_tried_again_and_again(self):
+        self.put(self.pi, "one")
+        good = self.box
+        self.box = mock.Mock(side_effect=Killed("something else ended the box"))
+        for _ in range(maker.MOST_FALLS + 1):
+            self.turns(1)
+            self.rest()
+        self.assertEqual(self.box.call_count, maker.MOST_FALLS + 1)
+        self.box = good
+        self.work()
+        self.assertEqual(self.state("one"), "done")
+
+    def test_a_damaged_wish_of_one_order_stops_neither_the_start_nor_others(self):
+        for name in ("one", "two", "three"):
+            self.put(self.pi, name)
+        self.station.look()
+        for name, text in (("one", "{"), ("two", "[]")):
+            path = self.settings.work / "pi" / name / wish.FILE
+            path.write_text(text, encoding="utf-8")
+        wish.write(self.settings.work / "pi/three", wish.Wish(cancel=True))
+        self.start()
+        self.work()
+        self.assertEqual(
+            [self.state(name) for name in ("one", "two", "three")],
+            ["done", "done", "cancelled"],
+        )
+
 
 class PowerCut(BaseException):
     pass
@@ -218,6 +324,26 @@ class TestFalls(StationCase):
         self.work()
         self.assertEqual(self.status(self.pi, "one")["state"], "failed")
 
+    def stopped_after_a_fall(self):
+        """Returns: a patch that stops the program as soon as a fall is written down."""
+        book = self.station.book
+        true_keep = book.keep
+
+        def keep(note):
+            true_keep(note)
+            if note.falls:
+                raise SystemExit
+
+        return mock.patch.object(book, "keep", keep)
+
+    def test_a_stop_right_before_a_run_is_no_fall(self):
+        for _ in range(maker.MOST_FALLS):
+            with self.stopped_after_a_fall(), self.assertRaises(SystemExit):
+                self.station.turn()
+            self.start()
+        self.work()
+        self.assertEqual(self.status(self.pi, "one")["state"], "done")
+
     def test_a_changed_order_does_not_answer_for_the_falls_of_the_old_one(self):
         for _ in range(maker.MOST_FALLS):
             self.fall(0)
@@ -255,7 +381,7 @@ class TestPowerCut(StationCase):
                 self.subTest(number),
                 mock.patch.object(safe.os, "fsync", partial(sync, number)),
                 safe.Folder.at(self.home) as home,
-                self.assertRaises(OSError) if stays else nullcontext(),
+                self.assertRaises(OSError) if stays else contextlib.nullcontext(),
             ):
                 home.write("one", [b"data"])
         self.assertEqual((self.home / "one").read_text(encoding="utf-8"), "data")
@@ -302,7 +428,7 @@ class TestRoom(StationCase):
         self.assertEqual(self.endings(), ["failed", "failed"])
 
     def test_an_order_that_waits_alone_stays(self):
-        self.station.leave(self.station.book.notes["pi", "small"])
+        self.station.entrance.leave(self.station.book.notes["pi", "small"])
         note = self.station.book.notes["pi", "large"]
         self.missing = 10
         room = self.station.room

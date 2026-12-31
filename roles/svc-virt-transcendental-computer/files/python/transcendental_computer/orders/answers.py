@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from transcendental_computer.orders.note import DONE
+from transcendental_computer.orders.note import DONE, WAITING
 from transcendental_computer.orders.result import REPORT, STATUS, Result
 from transcendental_computer.orders.safe import Folder
 from transcendental_computer.senders import RESULTS
@@ -37,13 +37,13 @@ class Answer:
 
 
 class Answers:
-    def __init__(self, settings, book):
+    def __init__(self, computer, book):
         """
         Args:
-            settings: of this computer.
+            computer: holds the settings.
             book: the notes about all orders.
         """
-        self.settings, self.book, self.told = settings, book, {}
+        self.computer, self.book, self.told = computer, book, {}
 
     def once(self, key, folder, name, paper):
         """
@@ -126,9 +126,24 @@ class Answers:
             f"{note.sender}/{note.order} is {answer.ending}{': ' if sentence else ''}{sentence}"
         )
 
+    def reply(self, sender, note, ending, sentence):
+        """
+        Args:
+            sender: who ordered.
+            note: of the order that ends without a result. When its folder cannot be used now, it waits for its answer.
+            ending: failed or cancelled.
+            sentence: why.
+        """
+        try:
+            self.give(sender, note, Answer(ending, sentence, {}, []), never)
+        except OSError as error:
+            say(f"{note.sender}/{note.order} gets its answer later: {error}")
+            note.state = WAITING
+            self.book.keep(note)
+
     def last_day(self):
         return (
-            (datetime.now(UTC) + timedelta(days=self.settings.keep_days))
+            (datetime.now(UTC) + timedelta(days=self.computer.settings.keep_days))
             .date()
             .isoformat()
         )
@@ -145,7 +160,7 @@ class Answers:
         note.finished, note.delete_on = time.time(), self.last_day()
         self.book.keep(note)
         home = self.book.home(note)
-        for name in ("order", "draft", "pieces", "result"):
+        for name in ("order", "draft", "drafts", "pieces", "result"):
             shutil.rmtree(home / name, ignore_errors=True)
         (home / "log.txt").unlink(missing_ok=True)
 

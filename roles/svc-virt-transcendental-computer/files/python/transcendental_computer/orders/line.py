@@ -24,19 +24,39 @@ def in_turn(waiting, served):
     ]
 
 
+def last_served(book):
+    """
+    Args:
+        book: the notes about all orders.
+
+    Returns:
+        For each sender when a box last began to work for it.
+    """
+    served = Counter()
+    for note in book.notes.values():
+        served[note.sender] = max(served[note.sender], note.started, note.served)
+    return served
+
+
 def line(book, running):
     """
     Args:
         book: the notes about all orders.
-        running: the note of the order that is worked on now, or nothing.
+        running: pairs of sender and order, all that are worked on now.
 
     Returns:
-        Pairs of sender and order, the next one first.
+        Pairs of sender and order, the next one first. What the owner moved goes before the others, the last one moved at the front; what the owner paused comes last.
     """
-    notes = sorted(book.notes.values(), key=lambda each: (each.seen, each.order))
-    waiting, served = {}, Counter()
-    for note in notes:
-        served[note.sender] = max(served[note.sender], note.started)
-        if not note.over and note is not running:
+    moved, waiting, paused = [], {}, []
+    for note in sorted(book.notes.values(), key=lambda each: (each.seen, each.order)):
+        key, wish = (note.sender, note.order), book.wish(note)
+        if note.over or key in running:
+            continue
+        if wish.pause:
+            paused.append(key)
+        elif wish.front:
+            moved.append((-wish.front, key))
+        else:
             waiting.setdefault(note.sender, []).append(note.order)
-    return in_turn(waiting, served)
+    front = [key for _, key in sorted(moved)]
+    return front + in_turn(waiting, last_served(book)) + paused

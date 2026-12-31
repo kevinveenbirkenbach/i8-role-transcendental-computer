@@ -8,8 +8,7 @@ import time
 from pathlib import Path
 
 from transcendental_computer import door, first, installer
-from transcendental_computer.machine import computer
-from transcendental_computer.machine.box import ComputerFault, remove
+from transcendental_computer.machine.box import ComputerFault, clear
 from transcendental_computer.machine.computer import Computer
 from transcendental_computer.orders.answers import say
 from transcendental_computer.orders.kind import KindError, read_all
@@ -23,14 +22,18 @@ from transcendental_computer.senders import (
 )
 from transcendental_computer.settings import SettingsError, load
 from transcendental_computer.station import Station
+from transcendental_computer.steering.command import run as steer
 
 USAGE = """transcendental-computer COMMAND
   status              the line, the running order and the last results
   add NAME KEY        a sender who brings orders by SSH; KEY is the public key in quotes
   add NAME FOLDER     a sender whose folder a cloud program keeps in step
   remove NAME         takes a sender away; orders and results stay
+  allow NAME KIND     lets a sender order a kind that needs your permission, for example task
+  forbid NAME KIND    takes this permission away
   renew               makes the images anew, with the newest browser and video program
   try KIND            puts the example of a kind of work in line and waits for its result
+  steer ...           for the hub: shows the state and changes settings, answers in JSON
   uninstall           removes everything except orders and results"""
 KINDS = Path(__file__).parent.parent.parent / "kinds"
 LAST = 10
@@ -44,7 +47,7 @@ def stop(*_):
     raise SystemExit(0)
 
 
-def serve(settings, senders):
+def serve(home, settings, senders):
     signal.signal(signal.SIGTERM, stop)
     os.umask(0o022)
     settings.claim()
@@ -55,9 +58,10 @@ def serve(settings, senders):
         except BlockingIOError:
             say("this program is running already")
             return 1
-        remove()
+        clear()
         book = Book(settings.work, resume=True)
-        station = Station(Computer(settings), senders.all, read_all(KINDS), book)
+        machine = Computer(settings, home)
+        station = Station(machine, senders.all, read_all(KINDS), book)
         said = ""
         while True:
             try:
@@ -71,23 +75,26 @@ def serve(settings, senders):
                 say(reason)
             said = reason
             if not worked:
-                time.sleep(settings.look_seconds)
+                time.sleep(station.settings.look_seconds)
 
 
-def status(settings, senders):
+def status(home, settings, senders):
     """
     Args:
+        home: the folder of the settings.
         settings: of this computer.
         senders: all senders of this computer.
 
     Returns:
         The exit code.
     """
-    book, busy = Book(settings.work, resume=False), computer.reason_to_wait(settings)
+    book, busy = Book(settings.work, resume=False), Computer(settings, home).wait()
     notes = sorted(book.notes.values(), key=lambda each: each.finished)
     running = [note for note in notes if note.state == RUNNING]
     everybody = senders.all()
-    names = [each.name for each in everybody]
+    names = [
+        " ".join((each.name, *map("+{}".format, each.kinds))) for each in everybody
+    ]
     print(
         f"Senders: {', '.join(names) if names else 'none yet, add one with: transcendental-computer add'}"
     )
@@ -117,14 +124,15 @@ def show_line(book, running):
     """
     Args:
         book: the notes about all orders.
-        running: the notes of the orders that are worked on now, one or none.
+        running: the notes of all orders that are worked on now.
     """
     for note in running:
         print(f"Running: {note.sender}/{note.order} since {time.ctime(note.started)}")
     if not running:
         print("Running: nothing")
     print("In line:")
-    for place, key in enumerate(line(book, next(iter(running), None)), start=1):
+    keys = {(note.sender, note.order) for note in running}
+    for place, key in enumerate(line(book, keys), start=1):
         reason = f" - {book.notes[key].reason}" if book.notes[key].reason else ""
         print(f"  {place}. {'/'.join(key)}{reason}")
 
@@ -165,6 +173,30 @@ def add(senders, name, way):
     return 0
 
 
+def permit(settings, senders, name, kind, allowed):
+    """
+    Args:
+        settings: of this computer.
+        senders: all senders of this computer.
+        name: of one of them.
+        kind: that needs a permission.
+        allowed: whether the sender may order it from now on.
+
+    Returns:
+        The exit code.
+    """
+    asking = [each.name for each in read_all(KINDS).values() if each.asks_owner]
+    if kind not in asking:
+        raise SenderError(f"only these kinds need a permission: {', '.join(asking)}")
+    senders.permit(name, kind, allowed)
+    print(f"OK: {name} {'may' if allowed else 'may not'} order {kind}")
+    if allowed and not settings.task_image:
+        print(
+            f"NOTE: nobody can order it before you name an image under [{kind}] in the settings."
+        )
+    return 0
+
+
 def run(home, words):
     """
     Args:
@@ -180,8 +212,10 @@ def run(home, words):
         case ["renew"]:
             return installer.renew()
         case ["clear"]:
-            remove()
+            clear()
             return 0
+        case ["steer", *more]:
+            return steer(home, more)
     settings = load(home)
     return manage(home, settings, Senders(home, settings), words)
 
@@ -199,9 +233,9 @@ def manage(home, settings, senders, words):
     """
     match words:
         case ["serve"]:
-            return serve(settings, senders)
+            return serve(home, settings, senders)
         case ["status"]:
-            return status(settings, senders)
+            return status(home, settings, senders)
         case ["add", name, way]:
             settings.claim()
             return add(senders, name, way)
@@ -209,6 +243,8 @@ def manage(home, settings, senders, words):
             sender = senders.remove(name)
             print(f"OK: {name} is gone. The orders and results stay in {sender.folder}")
             return 0
+        case ["allow" | "forbid" as word, name, kind]:
+            return permit(settings, senders, name, kind, word == "allow")
         case ["try", kind]:
             settings.claim()
             return first.run(settings, senders, KINDS, kind)

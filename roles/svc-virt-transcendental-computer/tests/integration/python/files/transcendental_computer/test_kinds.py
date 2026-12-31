@@ -3,7 +3,6 @@ import shutil
 from unittest import main
 
 from transcendental_computer import first
-from transcendental_computer.orders.note import Book
 
 from ._case import FILES, BoxCase, docker
 
@@ -40,25 +39,65 @@ class TestKinds(BoxCase):
         self.assertEqual((seen.returncode, seen.stderr), (0, ""))
         return json.loads(seen.stdout)["streams"][0]
 
+    def count(self, runs, stop):
+        """
+        Args:
+            runs: gets what each box is told.
+            stop: how many boxes there are before the program is stopped, or nothing.
+        """
+        true_begin = self.station.maker.begin
+
+        def begin(work):
+            if len(runs) == stop:
+                runs.append("stop")
+                raise SystemExit
+            runs.append(work.next()[0])
+            true_begin(work)
+
+        self.station.maker.begin = begin
+
+    def pictures(self, path):
+        """
+        Args:
+            path: of a film.
+
+        Returns:
+            One sum for each of its pictures, in their order.
+        """
+        mount = (
+            "--rm",
+            "--user=0",
+            f"--volume={path.parent}:/seen:ro",
+            "--entrypoint=ffmpeg",
+            self.known["video"].image,
+        )
+        words = ("-v", "error", "-i", f"/seen/{path.name}", "-f", "framemd5", "-")
+        seen = docker("run", *mount, *words)
+        self.assertEqual((seen.returncode, seen.stderr), (0, ""))
+        lines = seen.stdout.splitlines()
+        return [line.split(",")[-1].strip() for line in lines if line[0] != "#"]
+
+    def test_a_film_from_several_boxes_at_once_is_the_same_as_from_one(self):
+        self.known["film"].pieces["size"] = 20
+        self.addCleanup(self.known["film"].pieces.update, size=500)
+        films = []
+        for name, self.places in (("one", 1), ("three", 3)):
+            self.example("film", name, pictures=50)
+            self.station.turn()
+            films.append(self.pictures(self.answer(name) / "film.mp4"))
+        self.assertEqual(len(films[0]), 50)
+        self.assertEqual(films[0], films[1])
+
     def test_a_film_has_exactly_the_ordered_pictures_and_goes_on_after_a_stop(self):
         self.known["film"].pieces["size"] = 20
         self.addCleanup(self.known["film"].pieces.update, size=500)
         self.example("film", "film", pictures=50)
-        true_run, runs = self.station.maker.run, []
-
-        def run(note, box, words, target):
-            if len(runs) == 1:
-                runs.append("stop")
-                raise SystemExit
-            runs.append(words)
-            true_run(note, box, words, target)
-
-        self.station.maker.run = run
+        runs = []
+        self.count(runs, stop=1)
         with self.assertRaises(SystemExit):
             self.station.turn()
-        self.station.book = self.station.answers.book = self.station.maker.book = Book(
-            self.settings.work, resume=True
-        )
+        self.start()
+        self.count(runs, stop=None)
         self.station.turn()
         self.assertEqual(
             runs,

@@ -49,6 +49,15 @@ Orders go into `orders`, answers come into `results`. The script works here too,
 
 The cloud may bring the file `DONE` before the film. So check `SHA256SUMS` before you use a result. The script does that for you.
 
+## Let it run commands of its own
+
+A sender can order films and videos. Commands of its own, for example the tests of a program, need your permission for exactly this sender. Read [what to know before](kinds.md#a-kind-that-asks-the-owner).
+
+```bash
+sudo transcendental-computer allow pi task
+sudo transcendental-computer forbid pi task
+```
+
 ## Remove a sender
 
 ```bash

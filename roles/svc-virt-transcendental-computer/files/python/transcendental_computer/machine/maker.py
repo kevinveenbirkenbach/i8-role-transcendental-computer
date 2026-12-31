@@ -1,4 +1,3 @@
-import contextlib
 import shutil
 import time
 
@@ -6,15 +5,21 @@ from transcendental_computer.machine.box import (
     Box,
     ComputerFault,
     Interrupted,
+    Killed,
     Log,
     OrderFailed,
     OutOfTime,
     Parcel,
     Task,
 )
+from transcendental_computer.machine.work import MAKE, PIECE, Run
+from transcendental_computer.machine.works import STOPPED
 from transcendental_computer.orders.answers import say
+from transcendental_computer.orders.kind import orderable
+from transcendental_computer.orders.note import MOST_FALLS
 from transcendental_computer.orders.order import (
     SUMS,
+    Cancelled,
     Incomplete,
     listing,
     mark_of,
@@ -25,16 +30,7 @@ from transcendental_computer.orders.result import hashed
 from transcendental_computer.orders.safe import Folder, settle
 from transcendental_computer.senders import ORDERS
 
-MOST_FALLS = 3
 CARD_FAULT = "the big computer had a fault while it worked with the graphics card"
-
-
-class Busy(Exception):
-    pass
-
-
-class MakeRoom(Exception):
-    pass
 
 
 def fell(times):
@@ -50,209 +46,281 @@ def fell(times):
     )
 
 
+def copied(order, found, draft, pulse):
+    """
+    Args:
+        order: the folder of the sender, open.
+        found: its files, as they were listed.
+        draft: gets the copy; nothing of it stays when it does not get whole.
+        pulse: called while files are copied, says whether the order was cancelled.
+    """
+    shutil.rmtree(draft, ignore_errors=True)
+    draft.mkdir()
+    whole = False
+    try:
+        take(order, found, draft, pulse)
+        whole = True
+    finally:
+        if not whole:
+            shutil.rmtree(draft, ignore_errors=True)
+
+
+def count_end(work):
+    """
+    Args:
+        work: an order of which a box was ended from outside. A command of a sender can end its own box too, so it does not get new ones for ever.
+    """
+    note = work.note
+    note.killed += work.kind.asks_owner
+    if note.killed >= MOST_FALLS:
+        raise OrderFailed(
+            f"the box was ended {note.killed} times before the command was done, by the command itself or by something else"
+        )
+
+
 class Maker:
-    def __init__(self, computer, kinds, book, station):
+    def __init__(self, computer, kinds, book, works):
         """
         Args:
-            computer: says when no work begins, whether it has a graphics card and whether it is too hot.
+            computer: holds the settings and says whether it has a graphics card.
             kinds: all kinds of work, by name.
             book: the notes about all orders.
-            station: says whether the order was cancelled and whether an order of another sender could begin.
+            works: all orders that are worked on now, with their boxes.
         """
-        self.computer, self.settings = computer, computer.settings
-        self.kinds, self.book, self.station = kinds, book, station
-        self.before, self.share, self.parcel = 0, 0, None
+        self.computer, self.kinds = computer, kinds
+        self.book, self.works = book, works
 
-    def percent(self):
-        """Returns: how much of the running order is done."""
-        now = self.parcel.percent / 100 if self.parcel else 0
-        return int(100 * (self.before + self.share * now))
-
-    def fetch(self, sender, note):
+    def kinds_of(self, sender):
         """
         Args:
-            sender: who ordered.
-            note: of the order.
+            sender: with everything the owner allowed it.
+
+        Returns:
+            The kinds it may order at this moment, by name.
+        """
+        image = self.computer.settings.task_image
+        return orderable(self.kinds, image, sender.kinds)
+
+    def fetch(self, work, pulse):
+        """
+        Args:
+            work: an order that gets its turn.
+            pulse: called while files are copied, says whether the order was cancelled.
 
         Returns:
             Its kind and its values. A copy of an earlier turn is used again unless the order was changed since. It stays until the changed one is complete.
         """
-        home = self.book.home(note)
+        note, home = work.note, work.home
+        kinds = self.kinds_of(work.sender)
         copy, draft = home / "order", home / "draft"
         with (
-            Folder.at(sender.folder) as place,
+            Folder.at(work.sender.folder) as place,
             place.below(ORDERS) as orders,
             orders.below(note.order) as order,
         ):
-            found, _ = listing(order, self.settings.order_most, "")
+            found, _ = listing(order, self.computer.settings.order_most, "")
             mark = mark_of(order, found)
             if copy.exists() and mark == note.mark:
-                return paper_of(copy, self.kinds)
+                return paper_of(copy, kinds)
             if note.gap and mark == note.gap_mark:
                 raise Incomplete(note.gap)
             note.gap, note.gap_mark = "", mark
-            shutil.rmtree(draft, ignore_errors=True)
-            draft.mkdir()
-            take(order, found, draft, self.station.pulse)
-        kind, paper = paper_of(draft, self.kinds)
+            copied(order, found, draft, pulse)
+        kind, paper = paper_of(draft, kinds)
         for old in (home / "pieces", copy):
             shutil.rmtree(old, ignore_errors=True)
         note.mark, note.made = mark, 0
         note.card, note.card_fault = True, ""
-        note.falls = note.card_falls = 0
+        note.falls = note.card_falls = note.killed = 0
         note.size = sum(size for size, _ in found.values())
         self.book.keep(note)
         settle(draft)
         draft.rename(copy)
         return kind, paper
 
-    def make(self, note, kind, paper):
+    def prepare(self, work, kind, paper):
         """
         Args:
-            note: of the order.
+            work: an order that gets its turn.
             kind: of work.
             paper: the values of the order.
-
-        Returns:
-            What was done and the files of the result.
         """
-        home = self.book.home(note)
+        note, card = work.note, kind.card
         if note.card and note.card_falls >= MOST_FALLS:
-            self.leave_card(note, fell(note.card_falls))
-        card = kind.card and note.card and self.computer.has_card()
-        try:
-            self.work(note, kind, paper, card)
-        except Interrupted:
-            raise
-        except (OrderFailed, ComputerFault) as error:
-            if not card:
-                raise
-            self.leave_card(note, error)
-            card = False
-            try:
-                self.work(note, kind, paper, card)
-            except Interrupted:
-                raise
-            except ComputerFault:
-                note.card, note.card_fault = True, ""
-                raise
-        report = {
-            "kind": kind.name,
-            "values": paper,
-            "graphics_card": card,
-            "graphics_card_fault": note.card_fault,
-            "sums_of_the_order": hashed(home / "order" / SUMS),
-        }
-        return report, sorted((home / "result").iterdir())
+            self.leave_card(work, fell(note.card_falls))
+        (work.home / "pieces").mkdir(exist_ok=True)
+        shutil.rmtree(work.home / "drafts", ignore_errors=True)
+        work.take(kind, paper, card and note.card and self.computer.has_card())
 
-    def leave_card(self, note, error):
+    def begin(self, work):
         """
         Args:
-            note: of the order; from now on the processor does its work, from the first piece.
-            error: what went wrong with the card. Only what the order itself caused is told to the sender.
+            work: an order for which one more box begins.
         """
-        say(f"{note.sender}/{note.order} did not work with the graphics card: {error}")
-        note.card, note.made = False, 0
-        note.card_fault = str(error) if isinstance(error, OrderFailed) else CARD_FAULT
-        shutil.rmtree(self.book.home(note) / "pieces", ignore_errors=True)
-
-    def work(self, note, kind, paper, card):
-        """
-        Args:
-            note: of the order.
-            kind: of work.
-            paper: the values of the order.
-            card: whether the box gets the graphics card.
-        """
-        home = self.book.home(note)
-        log = Log(home / "log.txt", self.settings.log_bytes)
-        box, pieces = Box(kind, card, log, self.computer), home / "pieces"
-        pieces.mkdir(exist_ok=True)
-        spans, worked = kind.spans(paper), False
-        for number, (first, many) in enumerate(spans):
-            target, self.before, self.share, self.parcel = (
-                pieces / f"{first:09}",
-                number / len(spans),
-                1 / len(spans),
-                None,
-            )
-            if target.exists():
-                continue
-            if worked:
-                self.make_room()
-            self.run(note, box, ("piece", first, many), target)
-            worked = True
-        self.before, self.share = (1, 0) if spans else (0, 1)
-        self.run(note, box, ("make",), home / "result")
-
-    def make_room(self):
-        if self.station.others():
-            raise MakeRoom
-        if reason := self.computer.wait():
-            raise Busy(reason)
-
-    @contextlib.contextmanager
-    def counted(self, note, box):
-        """
-        Args:
-            note: of the order; it gets the seconds of this run, also when that is interrupted.
-            box: does the work.
-        """
-        start, was_interrupted = time.monotonic(), False
-        try:
-            yield
-        except (Interrupted, SystemExit):
-            was_interrupted = True
-            raise
-        finally:
-            seconds = time.monotonic() - start - box.stood
-            note.used_seconds += seconds
-            note.lost_seconds += seconds if was_interrupted else 0
-            note.count_fall(box.card, -1)
-            self.book.keep(note)
-
-    def run(self, note, box, words, target):
-        """
-        Args:
-            note: of the order.
-            box: does the work.
-            words: what the box is told.
-            target: the folder that gets its files; it is there only when all went well.
-        """
-        home, limits, piece = self.book.home(note), box.kind.limits, words[0] == "piece"
-        left = limits["minutes"] * 60 - note.used_seconds
+        note, limits, (words, target) = work.note, work.kind.limits, work.next()
+        left = limits["minutes"] * 60 - work.spent()
         if left <= 0:
             raise OrderFailed(
                 f"the whole work takes longer than {limits['minutes']} minutes{note.lost}"
             )
-        if not box.card and note.falls >= MOST_FALLS:
+        if not work.card and not work.runs and note.falls >= MOST_FALLS:
             raise fell(note.falls)
-        draft = home / "draft"
+        draft = work.home / "drafts" / target.name
         for old in (draft, target):
             shutil.rmtree(old, ignore_errors=True)
-        draft.mkdir()
-        self.parcel = parcel = Parcel(
+        draft.mkdir(parents=True)
+        parcel = self.parcel(work, draft, words[0] == PIECE)
+        log = Log(work.home / "log.txt", self.computer.settings.log_bytes)
+        box = Box(work.kind, work.card, log, self.computer)
+        seconds = min(left, limits["run_minutes"] * 60)
+        last = seconds == left
+        run = Run(box, parcel, words, target, draft, last, time.monotonic())
+        work.runs.append(run)
+        try:
+            note.served = time.time()
+            note.take_off(work.card)
+            self.book.keep(note)
+            self.works.divide()
+            told = work.kind.told(words, work.paper)
+            task = Task(self.mounts(work, words), told, seconds)
+            box.run(task, parcel, self.works.ready)
+            run.started = True
+        except (OrderFailed, ComputerFault, OSError) as error:
+            run.fault = error
+
+    @staticmethod
+    def parcel(work, draft, piece):
+        """
+        Args:
+            work: an order.
+            draft: the folder that gets the files of one box.
+            piece: whether the box makes a piece. All pieces of an order have one limit together.
+
+        Returns:
+            What takes the files of the box.
+        """
+        kind, limits = work.kind, work.kind.limits
+        parcel = Parcel(
             draft,
-            lambda name: box.kind.takes(name, piece),
+            lambda name: kind.takes(name, piece),
             limits["output_gigabytes"] * 10**9,
             limits["output_files"],
         )
-        parcel.size = note.made if piece else 0
-        mounts = {home / "order": "/order"}
-        if box.kind.pieces and not piece:
-            mounts[home / "pieces"] = "/pieces"
-        note.count_fall(box.card, 1)
-        self.book.keep(note)
-        seconds = min(left, limits["run_minutes"] * 60)
-        with self.counted(note, box):
+        if piece:
+            parcel.beside = lambda: work.bytes_beside(parcel)
+        return parcel
+
+    @staticmethod
+    def mounts(work, words):
+        """
+        Args:
+            work: an order.
+            words: what the box is told.
+
+        Returns:
+            The folders on this computer that the box sees, and where it finds them.
+        """
+        mounts = {work.home / "order": "/order"}
+        if work.kind.pieces and words[0] == MAKE:
+            mounts[work.home / "pieces"] = "/pieces"
+        return mounts
+
+    def collect(self, work):
+        """
+        Args:
+            work: an order; what its ended boxes made is taken over.
+        """
+        for run in [each for each in work.runs if each.over]:
             try:
-                box.run(Task(mounts, words, seconds), parcel, self.station.pulse)
-            except OutOfTime as error:
-                raise OutOfTime(
-                    f"{error}{note.lost if seconds == left else ''}"
-                ) from error
-        settle(draft)
-        draft.rename(target)
-        note.made = parcel.size
-        note.falls = note.card_falls = 0
+                self.finish(work, run)
+            except (OrderFailed, ComputerFault, Cancelled, OSError) as error:
+                work.fail(error, run.box.card)
+        if work.leaving and not work.runs:
+            self.leave_card(work, work.leaving)
+            work.card, work.leaving, work.left_card = False, None, True
+            work.begin_anew()
+
+    def finish(self, work, run):
+        """
+        Args:
+            work: an order; it gets the seconds of this run, also when that was interrupted.
+            run: one of its boxes, which ended. Its files are there only when all went well.
+        """
+        note, seconds, good = work.note, run.seconds(), False
+        note.used_seconds += seconds
+        try:
+            run.box.finish(run.fault or (None if run.started else Interrupted(STOPPED)))
+            settle(run.draft)
+            run.draft.rename(run.target)
+            good = True
+        except Interrupted as error:
+            note.lost_seconds += seconds
+            if isinstance(error, Killed):
+                count_end(work)
+            raise
+        except OutOfTime as error:
+            raise OutOfTime(f"{error}{note.lost if run.last else ''}") from error
+        finally:
+            self.put_away(work, run, good)
+
+    def put_away(self, work, run, good):
+        """
+        Args:
+            work: an order.
+            run: one of its boxes, which ended.
+            good: whether it did its work; otherwise nothing of it stays.
+        """
+        note = work.note
+        work.runs.remove(run)
+        note.land()
+        if good:
+            self.accept(work, run)
+        else:
+            shutil.rmtree(run.draft, ignore_errors=True)
+        if work.runs:
+            note.take_off(work.card)
         self.book.keep(note)
+
+    @staticmethod
+    def accept(work, run):
+        """
+        Args:
+            work: an order.
+            run: one of its boxes, which did its work.
+        """
+        work.note.proved()
+        if run.words[0] == PIECE:
+            work.note.made += run.parcel.size
+        else:
+            work.note.made, work.done = run.parcel.size, True
+
+    def report(self, work):
+        """
+        Args:
+            work: an order that is done.
+
+        Returns:
+            What was done and the files of the result.
+        """
+        report = {
+            "kind": work.kind.name,
+            "values": work.paper,
+            "graphics_card": work.card,
+            "graphics_card_fault": work.note.card_fault,
+            "sums_of_the_order": hashed(work.home / "order" / SUMS),
+        }
+        return report, sorted((work.home / "result").iterdir())
+
+    @staticmethod
+    def leave_card(work, error):
+        """
+        Args:
+            work: an order; from now on the processor does its work, from the first piece.
+            error: what went wrong with the card. Only what the order itself caused is told to the sender.
+        """
+        note, pieces = work.note, work.home / "pieces"
+        say(f"{note.sender}/{note.order} did not work with the graphics card: {error}")
+        note.card, note.made = False, 0
+        note.card_fault = str(error) if isinstance(error, OrderFailed) else CARD_FAULT
+        shutil.rmtree(pieces, ignore_errors=True)
+        pieces.mkdir()

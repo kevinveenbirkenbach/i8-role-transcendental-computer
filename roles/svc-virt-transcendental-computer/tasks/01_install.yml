@@ -8,13 +8,22 @@
     mode: "0755"
   become: true
 
-- name: "⚙️ Write the settings"
+- name: "⚙️ Write the settings, but leave those that are there"
   ansible.builtin.copy:
     content: "{{ TRANSCENDENTAL_COMPUTER_SETTINGS }}\n"
     dest: "{{ TRANSCENDENTAL_COMPUTER_HOME }}/settings.toml"
     owner: root
     group: root
     mode: "0644"
+    force: false
+  become: true
+
+- name: "⚙️ Set the mode of the inventory"
+  ansible.builtin.lineinfile:
+    path: "{{ TRANSCENDENTAL_COMPUTER_HOME }}/settings.toml"
+    regexp: '^\s*mode\s*='
+    line: 'mode = "{{ TRANSCENDENTAL_COMPUTER_MODE }}"'
+    insertbefore: BOF
   become: true
 
 - name: "📦 Bring the program and its installer"

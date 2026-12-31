@@ -1,0 +1,20 @@
+about = "Runs one command in a copy of the order, in an image the owner of the big computer chose, without any network. What the command leaves in the folder $RESULT comes back"
+asks_owner = true
+card = false
+results = ["result.tar"]
+
+[limits]
+memory_gigabytes = 8
+processors = 4
+processes = 500
+scratch_gigabytes = 4
+output_gigabytes = 1
+output_files = 1
+minutes = 60
+run_minutes = 60
+
+[fields.command]
+about = "The program and what it is told, one word each. No shell reads it"
+type = "words"
+most = 100
+bytes = 100000

@@ -19,13 +19,31 @@ files = 50000
 gigabytes = 20
 connections = 4
 
+[boxes]
+at_once = 4
+cores = 1024
+order_cores = 1024
+settle_seconds = 15
+
+[rest]
+pause = false
+from_hour = 0
+until_hour = 0
+
+[task]
+image = ""
+
 [polite]
 memory_percent = 30
 disk_gigabytes = 20
 degrees = 94
 card_percent = 30
 card_megabytes = 2000
+free_cores = 4
+swap_percent = 77
+card_percent_beside = 80
 
 [always]
 memory_percent = 10
 disk_gigabytes = 20
+free_cores = 1
